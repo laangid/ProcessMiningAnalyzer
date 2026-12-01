@@ -77,7 +77,7 @@ class LogSummary:
             f"Case          : {self.n_cases:,}",
             f"Event         : {self.n_events:,}",
             f"Aktivitas     : {self.n_activities:,}",
-            f"Atribut ({len(self.attributes)})  : {', '.join(self.attributes)}",
+            f"{f'Atribut ({len(self.attributes)})':<14}: {', '.join(self.attributes)}",
             f"Rentang waktu : {self.time_range_text}",
             f"Resource      : {self.resource_text}",
         ]
