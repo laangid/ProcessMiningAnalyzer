@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QLabel, QMainWindow, QMessageBox, QProgressBar, Q
 import analyzer
 
 from .filter_bar import FilterBar
+from .import_view import ImportView
 from .placeholder import PlaceholderPage
 from .session import SessionController
 
@@ -78,11 +79,19 @@ class MainWindow(QMainWindow):
         self._build_menu()
 
     def _build_page(self, name: str) -> QWidget:
+        if name == "Import":
+            self.import_view = ImportView(self.controller)
+            return self.import_view
         return PlaceholderPage(name, NEXT_SESSION, self.controller)
 
     # ================================================================ menu
     def _build_menu(self):
         m = self.menuBar().addMenu("&File")
+        a = QAction("Buka file XES...", self)
+        a.setShortcut("Ctrl+O")
+        a.triggered.connect(self.open_file)
+        m.addAction(a)
+        m.addSeparator()
         a = QAction("Keluar", self)
         a.triggered.connect(self.close)
         m.addAction(a)
@@ -90,6 +99,10 @@ class MainWindow(QMainWindow):
         a = QAction("About", self)
         a.triggered.connect(self.show_about)
         h.addAction(a)
+
+    def open_file(self):
+        self.tabs.setCurrentIndex(TABS.index("Import"))
+        self.import_view.open_file()
 
     def show_about(self):
         import pm4py

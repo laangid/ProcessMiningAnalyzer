@@ -1,0 +1,192 @@
+"""Tab Import (F08): pilih file XES, panel mapping (selalu tampil), ringkasan log aktif.
+
+Alur:
+1. "Buka file..." -> parse di background (SessionController.parse).
+2. Panel mapping terisi otomatis dari atribut standar XES; bisa diubah lewat dropdown.
+   Tombol "Gunakan mapping" nonaktif sampai kolom wajib terisi (dengan keterangan).
+3. "Gunakan mapping" -> normalisasi di background -> log aktif baru + ringkasan.
+Mapping bisa diubah dan diterapkan ulang tanpa parse ulang file.
+Impor/mapping yang gagal tidak mengubah log aktif maupun ringkasannya.
+"""
+
+from __future__ import annotations
+
+import html
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
+                               QPushButton, QSplitter, QVBoxLayout, QWidget)
+
+from analyzer.mapping import ALL_ROLES, REQUIRED_ROLES, ROLE_LABELS, ColumnMapping, auto_mapping, mapping_problems, \
+    user_columns
+
+from .session import SessionController
+from .table_model import SearchableTable
+
+PREVIEW_ROWS = 20
+CHOOSE = "(pilih kolom)"
+NONE_RESOURCE = "(tidak ada)"
+
+
+class ImportView(QWidget):
+    def __init__(self, controller: SessionController, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        lay = QVBoxLayout(self)
+
+        # ---- baris file
+        row = QHBoxLayout()
+        self.btn_open = QPushButton("Buka file XES...")
+        self.btn_open.setStyleSheet("QPushButton{background:#0b5e57;color:white;padding:6px 14px;border-radius:4px}"
+                                    "QPushButton:disabled{background:#9bb}")
+        self.btn_open.clicked.connect(self.open_file)
+        self.lbl_pending = QLabel("Belum ada file dibuka. Format: .xes atau .xes.gz.")
+        self.lbl_pending.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lbl_pending.setWordWrap(True)
+        row.addWidget(self.btn_open)
+        row.addWidget(self.lbl_pending, 1)
+        lay.addLayout(row)
+
+        split = QSplitter(Qt.Vertical)
+
+        # ---- panel mapping (selalu tampil)
+        grp = QGroupBox("Mapping kolom")
+        g = QHBoxLayout(grp)
+        form_box = QWidget()
+        form = QFormLayout(form_box)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.combos: dict = {}
+        for role in ALL_ROLES:
+            cb = QComboBox()
+            cb.setMinimumWidth(240)
+            cb.currentIndexChanged.connect(self._update_apply_state)
+            self.combos[role] = cb
+            label = ROLE_LABELS[role] + (" *" if role in REQUIRED_ROLES else " (opsional)")
+            form.addRow(label, cb)
+        self.lbl_problem = QLabel()
+        self.lbl_problem.setWordWrap(True)
+        self.btn_apply = QPushButton("Gunakan mapping")
+        self.btn_apply.clicked.connect(self.apply_mapping)
+        form.addRow(self.lbl_problem)
+        form.addRow(self.btn_apply)
+        g.addWidget(form_box)
+        self.preview = SearchableTable(f"Preview {PREVIEW_ROWS} baris pertama (urutan file)", "Cari di preview...")
+        g.addWidget(self.preview, 1)
+        split.addWidget(grp)
+
+        # ---- ringkasan log aktif
+        sgrp = QGroupBox("Ringkasan log aktif")
+        sl = QVBoxLayout(sgrp)
+        self.lbl_summary = QLabel()
+        self.lbl_summary.setWordWrap(True)
+        self.lbl_summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lbl_summary.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        sl.addWidget(self.lbl_summary, 1)
+        split.addWidget(sgrp)
+        split.setSizes([480, 260])
+        lay.addWidget(split, 1)
+
+        c = controller
+        c.raw_parsed.connect(self._on_raw_parsed)
+        c.parse_failed.connect(lambda msg: self._fail("Impor gagal", msg))
+        c.mapping_failed.connect(lambda msg: self._fail("Mapping ditolak", msg))
+        c.log_loaded.connect(self._on_log_loaded)
+        c.busy_changed.connect(lambda *_: self._update_enabled())
+        self._fill_combos([], ColumnMapping())
+        self._refresh_summary()
+        self._update_enabled()
+
+    # ================================================================ aksi
+    def open_file(self):
+        if self.controller.busy:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Pilih event log XES", "",
+                                              "Event log XES (*.xes *.xes.gz);;Semua file (*)")
+        if path:
+            self.controller.parse(path)
+
+    def current_mapping(self) -> ColumnMapping:
+        return ColumnMapping(**{r: self.combos[r].currentData() for r in ALL_ROLES})
+
+    def apply_mapping(self):
+        if self.btn_apply.isEnabled():
+            self.controller.apply_mapping(self.current_mapping())
+
+    # ================================================================ slot controller
+    def _on_raw_parsed(self, raw):
+        self._fill_combos(user_columns(raw.df), auto_mapping(raw.df.columns))
+        self.preview.set_df(raw.df[user_columns(raw.df)].head(PREVIEW_ROWS))
+        self._update_pending_label()
+        self._update_enabled()
+
+    def _on_log_loaded(self):
+        self._update_pending_label()
+        self._refresh_summary()
+        self._update_enabled()
+
+    def _fail(self, title: str, msg: str):
+        self._update_enabled()
+        QMessageBox.warning(self, title, msg + "\n\nLog aktif tidak berubah.")
+
+    # ================================================================ tampilan
+    def _fill_combos(self, columns: list, mapping: ColumnMapping):
+        for role, cb in self.combos.items():
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItem(NONE_RESOURCE if role == "resource" else CHOOSE, None)
+            for col in columns:
+                cb.addItem(col, col)
+            idx = cb.findData(mapping.get(role)) if mapping.get(role) else 0
+            cb.setCurrentIndex(max(idx, 0))
+            cb.blockSignals(False)
+        self._update_apply_state()
+
+    def _update_pending_label(self):
+        raw = self.controller.pending
+        if raw is None:
+            return
+        state = ("<span style='color:#0a0'>aktif</span>" if self.controller.pending_is_active()
+                 else "<span style='color:#b60'>belum diterapkan</span>")
+        self.lbl_pending.setText(f"File di panel mapping: <b>{html.escape(raw.filename)}</b> ({state}) — "
+                                 f"{len(raw.df):,} baris, {len(user_columns(raw.df))} kolom, "
+                                 f"parse {raw.parse_seconds:.1f} detik")
+
+    def _update_apply_state(self):
+        raw = self.controller.pending
+        if raw is None:
+            problems = ["Buka file XES terlebih dahulu."]
+        else:
+            problems = mapping_problems(self.current_mapping(), raw.df.columns)
+        if problems:
+            self.lbl_problem.setText("<span style='color:#b00'>" + "<br>".join(html.escape(p) for p in problems)
+                                     + "</span>")
+        else:
+            self.lbl_problem.setText("<span style='color:#0a0'>Mapping lengkap, siap diterapkan.</span>")
+        self.btn_apply.setEnabled(not problems and not self.controller.busy)
+
+    def _update_enabled(self):
+        busy = self.controller.busy
+        self.btn_open.setEnabled(not busy)
+        for cb in self.combos.values():
+            cb.setEnabled(not busy and self.controller.pending is not None)
+        self._update_apply_state()
+
+    def _refresh_summary(self):
+        sm = self.controller.session.summary()
+        if sm is None:
+            self.lbl_summary.setText("<i>Belum ada log aktif.</i>")
+            return
+        e = html.escape
+        rows = [("File", e(sm.path)), ("Case", f"{sm.n_cases:,}"), ("Event", f"{sm.n_events:,}"),
+                ("Aktivitas", f"{sm.n_activities:,}"),
+                (f"Atribut ({len(sm.attributes)})", e(", ".join(sm.attributes))),
+                ("Rentang waktu", e(sm.time_range_text)), ("Resource", e(sm.resource_text)),
+                ("Waktu parse", f"{sm.parse_seconds:.1f} detik")]
+        txt = "<table cellpadding='2'>" + "".join(
+            f"<tr><td valign='top'><b>{k}</b></td><td>{v}</td></tr>" for k, v in rows) + "</table>"
+        if sm.warnings:
+            txt += "<p><b style='color:#b60'>Peringatan:</b><ul>" + "".join(
+                f"<li>{e(w)}</li>" for w in sm.warnings) + "</ul></p>"
+        else:
+            txt += "<p>Tidak ada peringatan.</p>"
+        self.lbl_summary.setText(txt)
