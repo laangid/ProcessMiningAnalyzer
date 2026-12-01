@@ -12,9 +12,9 @@ langsung berganti ke "Menghitung…" dan semua pilihan direset.
 from __future__ import annotations
 
 import pandas as pd
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton, QSplitter, QStackedWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSplitter, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
 from analyzer.formatting import fmt_days, fmt_int
 from analyzer.loader import ACT_COL, RES_COL, TIME_COL
@@ -51,6 +51,8 @@ def _message(text: str = "") -> QLabel:
 
 
 class CasesView(QWidget):
+    export_requested = Signal(str)   # "cases" | "variants" | "log" (ditangani MainWindow)
+
     def __init__(self, stats: StatsController, parent=None):
         super().__init__(parent)
         self.sc = stats
@@ -91,6 +93,15 @@ class CasesView(QWidget):
         top = QHBoxLayout()
         self.lbl_cases = _title("")
         top.addWidget(self.lbl_cases, 1)
+        self.btn_export = QPushButton("Ekspor CSV ▾")
+        menu = QMenu(self.btn_export)
+        for kind, label in (("cases", "Daftar case..."), ("variants", "Daftar varian..."),
+                            ("log", "Log aktif...")):
+            menu.addAction(label, lambda k=kind: self.export_requested.emit(k))
+        self.btn_export.setMenu(menu)
+        self.btn_export.setToolTip("Ekspor seluruh daftar case, daftar varian, atau log aktif (bukan hanya "
+                                   "hasil pencarian/varian yang dipilih).")
+        top.addWidget(self.btn_export)
         ml.addLayout(top)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Cari case ID...")
@@ -154,6 +165,7 @@ class CasesView(QWidget):
         else:
             self._fill(sc.stats)
             self.outer.setCurrentIndex(1)
+        self.btn_export.setEnabled(sc.stats is not None)
 
     def _message(self, text: str) -> None:
         self.msg.setText(text)

@@ -9,6 +9,7 @@ Satu SessionController (gui/session.py) menjadi sumber log untuk semua tab.
 
 from __future__ import annotations
 
+import os
 import platform
 import sys
 import time
@@ -16,10 +17,13 @@ import time
 import pandas as pd
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import (QLabel, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QTabBar,
+from PySide6.QtWidgets import (QFileDialog, QLabel, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QTabBar,
                                QVBoxLayout, QWidget)
 
 import analyzer
+from analyzer.export import EXPORT_KINDS, default_filename, export_kind
+from analyzer.formatting import fmt_int, fmt_seconds
+from analyzer.stats import compute_log_stats
 
 from .cases_view import CasesView
 from .filter_bar import FilterBar
@@ -40,6 +44,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.resize(1280, 820)
         self.controller = SessionController(self)
+        self._export_dir = ""
         self.stats = StatsController(self.controller, self)
 
         # ---- tab bar + bar filter + halaman
@@ -91,6 +96,7 @@ class MainWindow(QMainWindow):
             return self.stats_view
         if name == "Cases":
             self.cases_view = CasesView(self.stats)
+            self.cases_view.export_requested.connect(self.export_csv)
             return self.cases_view
         return PlaceholderPage(name, NEXT_SESSION, self.controller)
 
@@ -101,6 +107,16 @@ class MainWindow(QMainWindow):
         a.setShortcut("Ctrl+O")
         a.triggered.connect(self.open_file)
         m.addAction(a)
+        em = m.addMenu("Ekspor")
+        self.export_actions = []
+        for kind, (_suffix, label) in EXPORT_KINDS.items():
+            a = QAction(f"{label} (CSV)...", self)
+            a.triggered.connect(lambda _checked=False, k=kind: self.export_csv(k))
+            em.addAction(a)
+            self.export_actions.append(a)
+        self.controller.active_log_changed.connect(self._update_export_actions)
+        self.controller.busy_changed.connect(lambda *_: self._update_export_actions())
+        self._update_export_actions()
         m.addSeparator()
         a = QAction("Keluar", self)
         a.triggered.connect(self.close)
@@ -113,6 +129,63 @@ class MainWindow(QMainWindow):
     def open_file(self):
         self.tabs.setCurrentIndex(TABS.index("Import"))
         self.import_view.open_file()
+
+    # ================================================================ ekspor CSV
+    def _update_export_actions(self):
+        ok = self.controller.session.has_log and not self.controller.busy
+        for a in self.export_actions:
+            a.setEnabled(ok)
+
+    def export_csv(self, kind: str):
+        """Ekspor daftar case / daftar varian / log aktif (format mesin, lihat analyzer/export.py)."""
+        c = self.controller
+        s = c.session
+        if not s.has_log:
+            QMessageBox.information(self, "Ekspor CSV", "Belum ada log. Impor file di tab Import.")
+            return
+        if c.busy:
+            QMessageBox.information(self, "Ekspor CSV", "Masih ada proses yang berjalan. Tunggu sampai selesai.")
+            return
+        label = EXPORT_KINDS[kind][1]
+        start_dir = self._export_dir or os.path.dirname(s.raw.path)
+        path, _ = QFileDialog.getSaveFileName(self, f"Ekspor {label.lower()} ke CSV",
+                                              os.path.join(start_dir, default_filename(s.raw.filename, kind)),
+                                              "CSV (*.csv)")
+        if not path:
+            return
+        self._export_dir = os.path.dirname(path)
+        # Snapshot log aktif saat ini; selama ekspor Import nonaktif (status sibuk).
+        rev, df, stats = s.revision, s.active, self.stats.stats
+        mapped = s.mapping.resource is not None
+
+        def job(progress):
+            st = stats
+            if kind != "log" and st is None:
+                progress("Menghitung statistik log aktif untuk ekspor...")
+                st = compute_log_stats(df, resource_mapped=mapped, revision=rev)
+            try:
+                return True, export_kind(kind, path, df, st, progress)
+            except OSError as exc:
+                return False, (f"File tidak bisa ditulis: {exc}\n\nPastikan file tidak sedang dibuka di "
+                               "aplikasi lain (mis. Excel) dan folder bisa ditulisi.")
+
+        def done(payload):
+            ok, value = payload
+            if not ok:
+                self.statusBar().showMessage("Ekspor gagal.")
+                QMessageBox.warning(self, "Ekspor gagal", value)
+                return
+            msg = (f"Ekspor {label.lower()} selesai: {fmt_int(value.n_rows)} baris, "
+                   f"{fmt_seconds(value.seconds)} → {value.path}")
+            self.statusBar().showMessage(msg)
+            text = msg + ("\n\nPeringatan:\n" + "\n".join(value.warnings) if value.warnings else "")
+            QMessageBox.information(self, "Ekspor CSV", text)
+
+        def error(m):
+            self.statusBar().showMessage("Ekspor gagal.")
+            QMessageBox.warning(self, "Ekspor gagal", m)
+
+        c.run_job(f"Ekspor {label.lower()} ke {path} ...", job, done, error)
 
     def show_about(self):
         import pm4py

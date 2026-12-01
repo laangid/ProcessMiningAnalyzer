@@ -190,6 +190,9 @@ def _cell_text(kind: str, v) -> str:
     return fmt_value(v) if kind == "auto" else str(v)
 
 
+_FRAME_ROLES = {Qt.DisplayRole, Qt.ToolTipRole, Qt.TextAlignmentRole, Qt.ForegroundRole}
+
+
 class FrameTableModel(QAbstractTableModel):
     """Model tabel untuk DataFrame dengan spesifikasi kolom [(key, header, kind)].
 
@@ -247,7 +250,7 @@ class FrameTableModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self._spec)
 
     def data(self, index, role=Qt.DisplayRole):
-        if not index.isValid():
+        if role not in _FRAME_ROLES or not index.isValid():
             return None
         kind = self._spec[index.column()][2]
         if role in (Qt.DisplayRole, Qt.ToolTipRole):
@@ -309,7 +312,12 @@ def make_table_view(model: QAbstractTableModel, sortable: bool = True) -> QTable
     return view
 
 
+RESIZE_SAMPLE_ROWS = 100
+
+
 def fit_columns(view: QTableView, max_width: int = 380) -> None:
+    """Lebar kolom dari sampel baris teratas (cepat untuk tabel puluhan ribu baris)."""
+    view.horizontalHeader().setResizeContentsPrecision(RESIZE_SAMPLE_ROWS)
     view.resizeColumnsToContents()
     for c in range(view.model().columnCount()):
         if view.columnWidth(c) > max_width:

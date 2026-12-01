@@ -33,7 +33,7 @@ Prasyarat: **Python 3.10 atau lebih baru** dan **Git** (opsional).
 
    Pastikan `(venv)` muncul di awal baris terminal. Proses `pip install` butuh beberapa menit.
    Jika `python` tidak dikenali, ganti dengan `py`.
-5. (Opsional) Cek instalasi: `python -m pytest -v` → harus **19 passed**.
+5. (Opsional) Cek instalasi: `python -m pytest -v` → semua test harus **passed**.
 6. Jalankan aplikasi: `python main.py`
 
 > Setiap membuka terminal baru, aktifkan lagi venv dengan `venv\Scripts\activate`.
@@ -69,6 +69,31 @@ Pembacaan BPIC17 (sekitar 1,2 juta event) membutuhkan waktu sekitar 1–3 menit 
 
 > Catatan Tahap 2: halaman per soal (langkah 3–7 di atas) dan mode `--cli` sudah dihapus. Soal
 > Tahap 1 akan dijawab lewat filter generik (sesi berikutnya).
+
+## 3a. Statistics, Cases, dan ekspor CSV (Tahap 2)
+
+- **Statistics**: pilih Global · Activity · Resource · Attribute di kiri. Semua angka dihitung dari
+  log aktif. Resource hanya tersedia bila kolom resource dipetakan di tab Import (Sepsis: petakan
+  `org:group`). Halaman Attribute menampilkan maksimal 10.000 nilai teratas, dengan label jumlah total.
+- **Cases**: klik *Complete log* atau sebuah varian → daftar case (bisa dicari per case ID) → klik
+  case → atribut case dan tabel event.
+- **Ekspor CSV**: menu **File → Ekspor** atau tombol **Ekspor CSV ▾** di Cases. Tiga jenis:
+  daftar case, daftar varian, dan log aktif.
+
+### Format CSV dan cara membukanya di Excel (bahasa Indonesia)
+
+File CSV memakai format mesin: pemisah kolom **koma**, desimal **titik**, tanpa pemisah ribuan,
+encoding **UTF-8 (dengan BOM)**, dan timestamp ISO 8601 UTC (`2016-01-01T09:51:15.304000+00:00`).
+Di daftar varian, urutan aktivitas ditulis dalam satu kolom dengan pemisah ` → `.
+
+Excel berbahasa Indonesia memakai titik koma sebagai pemisah daftar, jadi **jangan klik ganda**
+file CSV-nya, karena semua kolom akan tergabung jadi satu. Cara membukanya:
+
+1. Buka Excel → **Data** → **From Text/CSV** (Dari Teks/CSV) → pilih file `.csv`.
+2. Di jendela pratinjau, set **File Origin** = *65001: Unicode (UTF-8)* dan **Delimiter** = *Comma*.
+3. Supaya angka desimal (mis. `21.9`) tidak terbaca sebagai teks atau tanggal, klik **Transform Data**,
+   lalu untuk kolom angka pilih **Change Type → Using Locale…** → *Decimal Number*, locale
+   *English (United States)*. Setelah itu klik **Close & Load**.
 
 ## 4. Struktur folder
 

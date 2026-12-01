@@ -110,6 +110,27 @@ class SessionController(QObject):
         worker.start(job, done, lambda m: self._on_crash(m, self.mapping_failed), self.progress.emit)
         return True
 
+    # ---------------------------------------------------------------- pekerjaan berat lain (mis. ekspor)
+    def run_job(self, msg: str, job, on_done, on_error) -> bool:
+        """Jalankan job(progress) di background dengan status sibuk (Import nonaktif selama berjalan).
+
+        on_done(hasil) / on_error(pesan) dipanggil di main thread setelah status sibuk dilepas.
+        """
+        if self.busy:
+            return False
+        self._set_busy(True, msg)
+
+        def done(result):
+            self._set_busy(False, "")
+            on_done(result)
+
+        def error(m):
+            self._set_busy(False, "Terjadi kesalahan.")
+            on_error(m)
+
+        worker.start(job, done, error, self.progress.emit)
+        return True
+
     # ---------------------------------------------------------------- error tak terduga
     def _on_crash(self, msg: str, signal) -> None:
         self._set_busy(False, "Terjadi kesalahan tak terduga.")
