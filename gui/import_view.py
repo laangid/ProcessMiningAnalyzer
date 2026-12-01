@@ -14,8 +14,8 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
-                               QPushButton, QSplitter, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel,
+                               QMessageBox, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
 from analyzer.mapping import ALL_ROLES, REQUIRED_ROLES, ROLE_LABELS, ColumnMapping, auto_mapping, mapping_problems, \
     user_columns
@@ -75,15 +75,25 @@ class ImportView(QWidget):
         split.addWidget(grp)
 
         # ---- ringkasan log aktif
+        # Isi ringkasan (terutama daftar peringatan) bisa lebih tinggi dari ruang yang tersedia,
+        # jadi label dibungkus QScrollArea agar semua baris tetap bisa dibaca.
         sgrp = QGroupBox("Ringkasan log aktif")
         sl = QVBoxLayout(sgrp)
         self.lbl_summary = QLabel()
         self.lbl_summary.setWordWrap(True)
         self.lbl_summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.lbl_summary.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        sl.addWidget(self.lbl_summary, 1)
+        self.summary_scroll = QScrollArea()
+        self.summary_scroll.setWidgetResizable(True)
+        self.summary_scroll.setFrameShape(QFrame.NoFrame)
+        self.summary_scroll.setWidget(self.lbl_summary)
+        sl.addWidget(self.summary_scroll, 1)
+        sgrp.setMinimumHeight(140)
         split.addWidget(sgrp)
-        split.setSizes([480, 260])
+        split.setChildrenCollapsible(False)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setSizes([440, 300])
         lay.addWidget(split, 1)
 
         c = controller
