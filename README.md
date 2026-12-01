@@ -64,7 +64,8 @@ Pembacaan BPIC17 (sekitar 1,2 juta event) membutuhkan waktu sekitar 1–3 menit 
    soal yang diloloskan atau tidak diloloskan oleh case tersebut.
 7. **Export** → *Jalankan semua & ekspor CSV* (ringkasan semua jawaban + daftar case + bukti event
    per soal). Ekspor per soal juga tersedia lewat tombol *Export CSV...* di setiap halaman soal.
-8. **File → Muat log sintetis (edge case)** → memuat log uji kecil berisi 11 skenario edge case.
+8. Log sintetis edge case (`data/synthetic_edge_cases.xes`) dibuka lewat *Buka file XES...* seperti log lain.
+   Untuk membuat ulang: `python tests/synthetic_log.py <path_output.xes>` (path wajib).
 
 > Catatan Tahap 2: halaman per soal (langkah 3–7 di atas) dan mode `--cli` sudah dihapus. Soal
 > Tahap 1 akan dijawab lewat filter generik (sesi berikutnya).

@@ -24,7 +24,6 @@ from analyzer.loader import ACT_COL, CASE_COL, EventLogData, LogValidationError,
 from . import worker
 from .table_model import SearchableTable
 
-APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 PAGES = ["1. Dataset & Status", "2. Overview", "3. Case Explorer", "About"]
 
@@ -101,9 +100,6 @@ class MainWindow(QMainWindow):
         a.setShortcut("Ctrl+O")
         a.triggered.connect(self.open_file)
         m.addAction(a)
-        a = QAction("Muat log sintetis (edge case)", self)
-        a.triggered.connect(self.open_synthetic)
-        m.addAction(a)
         m.addSeparator()
         a = QAction("Keluar", self)
         a.triggered.connect(self.close)
@@ -122,12 +118,9 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         self.btn_open = _run_button("Buka file XES...")
         self.btn_open.clicked.connect(self.open_file)
-        self.btn_syn = QPushButton("Muat log sintetis (edge case)")
-        self.btn_syn.clicked.connect(self.open_synthetic)
         self.btn_reload = QPushButton("Muat ulang dataset")
         self.btn_reload.clicked.connect(self.reload_file)
         row.addWidget(self.btn_open)
-        row.addWidget(self.btn_syn)
         row.addWidget(self.btn_reload)
         row.addStretch(1)
         lay.addLayout(row)
@@ -249,8 +242,7 @@ class MainWindow(QMainWindow):
     def _set_loaded_state(self, loaded: bool):
         for b in (self.btn_reload,):
             b.setEnabled(loaded and not self._busy)
-        for b in (self.btn_open, self.btn_syn):
-            b.setEnabled(not self._busy)
+        self.btn_open.setEnabled(not self._busy)
 
     def _begin(self, msg: str):
         self._busy = True
@@ -290,15 +282,6 @@ class MainWindow(QMainWindow):
                                               "Event log XES (*.xes *.xes.gz *.gz);;Semua file (*)")
         if path:
             self.load_path(path)
-
-    def open_synthetic(self):
-        if self._busy:
-            return
-        sys.path.insert(0, os.path.join(APP_ROOT, "tests"))
-        import synthetic_log
-        path = os.path.join(APP_ROOT, "data", "synthetic_edge_cases.xes")
-        synthetic_log.write_xes(path)
-        self.load_path(path)
 
     def reload_file(self):
         if self.data is not None and not self._busy:

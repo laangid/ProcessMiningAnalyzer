@@ -1,7 +1,10 @@
 """Generator log sintetis berisi edge case dari tabel skenario uji (instruksi bagian 8).
 
-Jalankan langsung untuk membuat file XES demo:
-    python tests/synthetic_log.py            -> data/synthetic_edge_cases.xes
+Jalankan langsung untuk menulis file XES; path output WAJIB diberikan:
+    python tests/synthetic_log.py <path_output.xes>
+Tanpa argumen, skrip hanya menampilkan pemakaian dan keluar dengan kode error
+(tidak pernah menimpa file secara default). Log sintetis yang di-commit ada di
+data/synthetic_edge_cases.xes dan dibuka lewat tab Import seperti log lain.
 """
 
 from __future__ import annotations
@@ -135,7 +138,14 @@ def write_xes(path: str) -> str:
     return path
 
 
+def main(argv: list) -> int:
+    if len(argv) != 1:
+        print("Pemakaian: python tests/synthetic_log.py <path_output.xes>", file=sys.stderr)
+        print("Path output wajib diberikan; tidak ada file yang ditulis.", file=sys.stderr)
+        return 2
+    print("Ditulis:", write_xes(argv[0]))
+    return 0
+
+
 if __name__ == "__main__":
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "data", "synthetic_edge_cases.xes")
-    print("Ditulis:", write_xes(out))
+    sys.exit(main(sys.argv[1:]))
