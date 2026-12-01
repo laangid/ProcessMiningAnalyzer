@@ -22,6 +22,7 @@ import time
 
 from PySide6.QtCore import QObject, Signal
 
+from analyzer.formatting import fmt_seconds
 from analyzer.loader import LogValidationError, RawLog, read_xes_raw
 from analyzer.mapping import ColumnMapping, MappingError, normalize
 from analyzer.session import LogSession
@@ -74,7 +75,7 @@ class SessionController(QObject):
         ok, value = payload
         if ok:
             self.pending = value
-            self._set_busy(False, f"Parse selesai: {value.filename} ({value.parse_seconds:.1f} detik). "
+            self._set_busy(False, f"Parse selesai: {value.filename} ({fmt_seconds(value.parse_seconds)}). "
                                   "Periksa mapping lalu klik 'Gunakan mapping'.")
             self.raw_parsed.emit(value)
         else:

@@ -17,6 +17,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel,
                                QMessageBox, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
+from analyzer.formatting import fmt_int, fmt_seconds
 from analyzer.mapping import ALL_ROLES, REQUIRED_ROLES, ROLE_LABELS, ColumnMapping, auto_mapping, mapping_problems, \
     user_columns
 
@@ -158,8 +159,8 @@ class ImportView(QWidget):
         state = ("<span style='color:#0a0'>aktif</span>" if self.controller.pending_is_active()
                  else "<span style='color:#b60'>belum diterapkan</span>")
         self.lbl_pending.setText(f"File di panel mapping: <b>{html.escape(raw.filename)}</b> ({state}) — "
-                                 f"{len(raw.df):,} baris, {len(user_columns(raw.df))} kolom, "
-                                 f"parse {raw.parse_seconds:.1f} detik")
+                                 f"{fmt_int(len(raw.df))} baris, {fmt_int(len(user_columns(raw.df)))} kolom, "
+                                 f"parse {fmt_seconds(raw.parse_seconds)}")
 
     def _update_apply_state(self):
         raw = self.controller.pending
@@ -187,11 +188,11 @@ class ImportView(QWidget):
             self.lbl_summary.setText("<i>Belum ada log aktif.</i>")
             return
         e = html.escape
-        rows = [("File", e(sm.path)), ("Case", f"{sm.n_cases:,}"), ("Event", f"{sm.n_events:,}"),
-                ("Aktivitas", f"{sm.n_activities:,}"),
+        rows = [("File", e(sm.path)), ("Case", fmt_int(sm.n_cases)), ("Event", fmt_int(sm.n_events)),
+                ("Aktivitas", fmt_int(sm.n_activities)),
                 (f"Atribut ({len(sm.attributes)})", e(", ".join(sm.attributes))),
                 ("Rentang waktu", e(sm.time_range_text)), ("Resource", e(sm.resource_text)),
-                ("Waktu parse", f"{sm.parse_seconds:.1f} detik")]
+                ("Waktu parse", fmt_seconds(sm.parse_seconds))]
         txt = "<table cellpadding='2'>" + "".join(
             f"<tr><td valign='top'><b>{k}</b></td><td>{v}</td></tr>" for k, v in rows) + "</table>"
         if sm.warnings:

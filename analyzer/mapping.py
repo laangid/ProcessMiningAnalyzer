@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from .formatting import fmt_int
 from .loader import ACT_COL, CASE_COL, RES_COL, TIME_COL
 
 ORIG_POS_COL = "_orig_pos"
@@ -147,8 +148,8 @@ def _parse_timestamp(s: pd.Series, col: str, empty: pd.Series) -> pd.Series:
     failed = parsed_values.isna()
     if failed.any():
         examples = ", ".join(repr(v) for v in values[failed].astype(str).unique()[:3])
-        raise MappingError(f"Kolom '{col}' tidak bisa dibaca sebagai Timestamp: {int(failed.sum()):,} dari "
-                           f"{len(values):,} nilai yang tidak kosong gagal dibaca sebagai datetime "
+        raise MappingError(f"Kolom '{col}' tidak bisa dibaca sebagai Timestamp: {fmt_int(int(failed.sum()))} dari "
+                           f"{fmt_int(len(values))} nilai yang tidak kosong gagal dibaca sebagai datetime "
                            f"(contoh: {examples}).")
     out = pd.Series(pd.NaT, index=s.index, dtype=parsed_values.dtype)
     out[~empty] = parsed_values
@@ -220,19 +221,19 @@ def normalize(raw: pd.DataFrame, mapping: ColumnMapping) -> NormalizedLog:
     # 6) Peringatan
     warnings = []
     if n_dropped:
-        detail = ", ".join(f"{k} kosong: {v:,}" for k, v in dropped_by_role.items())
-        warnings.append(f"{n_dropped:,} dari {n_in:,} baris dibuang karena nilai wajib kosong ({detail}).")
+        detail = ", ".join(f"{k} kosong: {fmt_int(v)}" for k, v in dropped_by_role.items())
+        warnings.append(f"{fmt_int(n_dropped)} dari {fmt_int(n_in)} baris dibuang karena nilai wajib kosong ({detail}).")
     for old, new in renamed.items():
         warnings.append(f"Kolom asli '{old}' diganti nama menjadi '{new}' karena '{old}' dipakai "
                         "untuk kolom standar hasil mapping.")
     if r_col is not None:
         n_res_empty = int(out[RES_COL].isna().sum())
         if n_res_empty:
-            warnings.append(f"{n_res_empty:,} event tidak punya resource (kosong). Event ini tidak pernah "
+            warnings.append(f"{fmt_int(n_res_empty)} event tidak punya resource (kosong). Event ini tidak pernah "
                             "dianggap dikerjakan resource yang sama.")
     tie_cases = int(out.loc[out.duplicated([CASE_COL, TIME_COL], keep=False), CASE_COL].nunique())
     if tie_cases:
-        warnings.append(f"{tie_cases:,} case punya beberapa event dengan timestamp sama; "
+        warnings.append(f"{fmt_int(tie_cases)} case punya beberapa event dengan timestamp sama; "
                         "urutannya mengikuti urutan di file (stable sort).")
 
     return NormalizedLog(df=out, mapping=mapping, n_input_rows=n_in, dropped_by_role=dropped_by_role,

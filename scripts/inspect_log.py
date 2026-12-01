@@ -24,6 +24,7 @@ warnings.filterwarnings("ignore")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import core  # noqa: E402
+from analyzer.formatting import fmt_days, fmt_seconds  # noqa: E402
 from analyzer.loader import LogValidationError, read_xes_raw  # noqa: E402
 from analyzer.mapping import MappingError, auto_mapping  # noqa: E402
 from analyzer.session import LogSession  # noqa: E402
@@ -62,10 +63,10 @@ def main(argv=None) -> int:
     for line in session.summary().lines():
         print(line)
     dur = core.case_durations(session.active)["duration_days"]
-    print(f"Durasi case   : mean {dur.mean():.2f} hari, median {dur.median():.2f} hari "
+    print(f"Durasi case   : mean {fmt_days(dur.mean())}, median {fmt_days(dur.median())} "
           "(event terakhir - pertama, trace utuh)")
     print(f"Filter        : {session.filter_status().text()}")
-    print(f"Waktu         : parse {raw.parse_seconds:.1f} detik, normalisasi {t_norm:.1f} detik")
+    print(f"Waktu         : parse {fmt_seconds(raw.parse_seconds)}, normalisasi {fmt_seconds(t_norm)}")
     return 0
 
 

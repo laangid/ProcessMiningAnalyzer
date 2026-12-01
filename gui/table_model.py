@@ -8,11 +8,13 @@ import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRegularExpression, QSortFilterProxyModel, Qt
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QTableView, QVBoxLayout, QWidget
 
+from analyzer.formatting import fmt_int, fmt_value
+
 # Nama kolom yang lebih mudah dibaca di GUI
 PRETTY = {
     "case:concept:name": "Case ID",
     "concept:name": "Aktivitas",
-    "time:timestamp": "Timestamp",
+    "time:timestamp": "Timestamp (UTC)",
     "lifecycle:transition": "Lifecycle",
     "org:resource": "Resource",
     "_event_idx": "Posisi",
@@ -32,15 +34,7 @@ PRETTY = {
 
 
 def _fmt(v) -> str:
-    if v is None or (not isinstance(v, (list, tuple)) and pd.isna(v)):
-        return ""
-    if isinstance(v, pd.Timestamp):
-        return v.strftime("%Y-%m-%d %H:%M:%S")
-    if isinstance(v, float):
-        return f"{v:,.4f}".rstrip("0").rstrip(".") if abs(v) < 1e6 else f"{v:,.2f}"
-    if isinstance(v, bool):
-        return "ya" if v else "tidak"
-    return str(v)
+    return fmt_value(v)
 
 
 class DataFrameModel(QAbstractTableModel):
@@ -160,7 +154,7 @@ class SearchableTable(QWidget):
         self._on_search("")
 
     def _update_info(self):
-        self.info.setText(f"{self.proxy.rowCount():,} / {self.model.rowCount():,} baris")
+        self.info.setText(f"{fmt_int(self.proxy.rowCount())} / {fmt_int(self.model.rowCount())} baris")
 
     def selected_value(self, column: int = 0):
         idx = self.view.selectionModel().selectedRows(column) if self.view.selectionModel() else []

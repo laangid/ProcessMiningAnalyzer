@@ -19,6 +19,7 @@ from typing import Protocol
 
 import pandas as pd
 
+from .formatting import fmt_int, fmt_pct, fmt_ts
 from .loader import ACT_COL, CASE_COL, TIME_COL, RawLog
 from .mapping import ColumnMapping, NormalizedLog, normalize, user_columns
 
@@ -43,8 +44,8 @@ class FilterStatus:
         return 100.0 * self.active_cases / self.total_cases if self.total_cases else 0.0
 
     def text(self) -> str:
-        return (f"{self.active_cases:,} dari {self.total_cases:,} case ({self.case_pct:.1f}%) "
-                f"· {self.active_events:,} event")
+        return (f"{fmt_int(self.active_cases)} dari {fmt_int(self.total_cases)} case ({fmt_pct(self.case_pct)}) "
+                f"· {fmt_int(self.active_events)} event")
 
 
 @dataclass(frozen=True)
@@ -63,8 +64,7 @@ class LogSummary:
 
     @property
     def time_range_text(self) -> str:
-        fmt = "%Y-%m-%d %H:%M:%S"
-        return f"{self.start.tz_convert('UTC'):{fmt}} – {self.end.tz_convert('UTC'):{fmt}} (UTC)"
+        return f"{fmt_ts(self.start)} – {fmt_ts(self.end)} (UTC)"
 
     @property
     def resource_text(self) -> str:
@@ -74,9 +74,9 @@ class LogSummary:
         """Ringkasan sebagai baris teks (dipakai panel Import dan scripts/inspect_log.py)."""
         out = [
             f"File          : {self.path}",
-            f"Case          : {self.n_cases:,}",
-            f"Event         : {self.n_events:,}",
-            f"Aktivitas     : {self.n_activities:,}",
+            f"Case          : {fmt_int(self.n_cases)}",
+            f"Event         : {fmt_int(self.n_events)}",
+            f"Aktivitas     : {fmt_int(self.n_activities)}",
             f"{f'Atribut ({len(self.attributes)})':<14}: {', '.join(self.attributes)}",
             f"Rentang waktu : {self.time_range_text}",
             f"Resource      : {self.resource_text}",

@@ -23,6 +23,8 @@ from typing import Callable, Optional
 
 import pandas as pd
 
+from .formatting import fmt_int, fmt_seconds
+
 CASE_COL = "case:concept:name"
 ACT_COL = "concept:name"
 TIME_COL = "time:timestamp"
@@ -108,7 +110,8 @@ def read_xes_raw(path: str, progress: Optional[Callable[[str], None]] = None) ->
     if df is None or len(df) == 0 or len(df.columns) == 0:
         raise LogValidationError("Event log kosong (tidak ada event) atau bukan event log XES.")
     raw = RawLog(df=df, path=os.path.abspath(path), parse_seconds=time.perf_counter() - t0)
-    _report(progress, f"Parse selesai: {len(df):,} baris, {len(df.columns)} kolom ({raw.parse_seconds:.1f} detik).")
+    _report(progress, f"Parse selesai: {fmt_int(len(df))} baris, {fmt_int(len(df.columns))} kolom "
+                      f"({fmt_seconds(raw.parse_seconds)}).")
     return raw
 
 
