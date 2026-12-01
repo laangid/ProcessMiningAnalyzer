@@ -6,9 +6,10 @@ import re
 
 import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRegularExpression, QSortFilterProxyModel, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QTableView, QVBoxLayout, QWidget
 
-from analyzer.formatting import fmt_int, fmt_value
+from analyzer.formatting import MISSING, fmt_dec, fmt_int, fmt_pct, fmt_ts, fmt_value
 
 # Nama kolom yang lebih mudah dibaca di GUI
 PRETTY = {
@@ -162,3 +163,159 @@ class SearchableTable(QWidget):
             return None
         src = self.proxy.mapToSource(idx[0])
         return self.model.df.iat[src.row(), column]
+
+
+# ================================================================ model tabel berkolom (statistik, case)
+EMPTY_TEXT = "(kosong)"
+NUMERIC_KINDS = {"int", "dec", "pct", "days"}
+
+
+def _cell_text(kind: str, v) -> str:
+    if kind == "value":
+        if v is None or (not isinstance(v, (list, tuple)) and pd.isna(v)):
+            return EMPTY_TEXT
+        return fmt_value(v)
+    if kind == "seq":
+        return " → ".join(str(a) for a in v) if isinstance(v, (list, tuple)) else fmt_value(v)
+    if v is None or (not isinstance(v, (list, tuple)) and pd.isna(v)):
+        return MISSING if kind in NUMERIC_KINDS or kind == "ts" else ""
+    if kind == "int":
+        return fmt_int(v)
+    if kind in ("dec", "days"):
+        return fmt_dec(v)
+    if kind == "pct":
+        return fmt_pct(v)
+    if kind == "ts":
+        return fmt_ts(v)
+    return fmt_value(v) if kind == "auto" else str(v)
+
+
+class FrameTableModel(QAbstractTableModel):
+    """Model tabel untuk DataFrame dengan spesifikasi kolom [(key, header, kind)].
+
+    - Teks sel diformat lazy (gaya Indonesia) di data(); nilai mentah tidak diubah.
+    - sort() mengurutkan nilai MENTAH dengan pandas (angka numerik, NaN/kosong selalu di
+      bawah, stabil). Kolom -1 = urutan asli. Tanpa QSortFilterProxyModel supaya tetap
+      cepat untuk puluhan ribu baris.
+    kind: text · int · dec · pct · days · ts · value (nilai atribut, kosong -> "(kosong)")
+          · seq (tuple aktivitas, dipisah " → ") · auto (format menurut tipe nilai)
+    """
+
+    def __init__(self, columns: list | None = None, parent=None):
+        super().__init__(parent)
+        self._spec = list(columns or [])
+        self._base = pd.DataFrame()
+        self._df = pd.DataFrame()
+        self._arrays: list = []
+
+    # ---------------------------------------------------------------- data
+    def set_columns(self, columns: list) -> None:
+        self.beginResetModel()
+        self._spec = list(columns)
+        self._load(self._base)
+        self.endResetModel()
+
+    def set_frame(self, df: pd.DataFrame, columns: list | None = None) -> None:
+        self.beginResetModel()
+        if columns is not None:
+            self._spec = list(columns)
+        self._base = df.reset_index(drop=True)
+        self._load(self._base)
+        self.endResetModel()
+
+    def clear(self) -> None:
+        self.set_frame(pd.DataFrame(columns=[k for k, _, _ in self._spec]))
+
+    def _load(self, df: pd.DataFrame) -> None:
+        self._df = df
+        self._arrays = [df[k].to_numpy(dtype=object) if k in df.columns else [None] * len(df)
+                        for k, _, _ in self._spec]
+
+    @property
+    def frame(self) -> pd.DataFrame:
+        """DataFrame dalam urutan tampilan saat ini."""
+        return self._df
+
+    def row_record(self, row: int):
+        return self._df.iloc[row] if 0 <= row < len(self._df) else None
+
+    # ---------------------------------------------------------------- Qt
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._df)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._spec)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        kind = self._spec[index.column()][2]
+        if role in (Qt.DisplayRole, Qt.ToolTipRole):
+            text = _cell_text(kind, self._arrays[index.column()][index.row()])
+            if role == Qt.ToolTipRole:
+                return text if len(text) > 40 else None
+            return text
+        if role == Qt.TextAlignmentRole and kind in NUMERIC_KINDS:
+            return int(Qt.AlignRight | Qt.AlignVCenter)
+        if role == Qt.ForegroundRole and kind == "value":
+            v = self._arrays[index.column()][index.row()]
+            if v is None or (not isinstance(v, (list, tuple)) and pd.isna(v)):
+                return QColor("#888")
+        return None
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role != Qt.DisplayRole:
+            return None
+        if orientation == Qt.Horizontal:
+            return self._spec[section][1] if section < len(self._spec) else None
+        return fmt_int(section + 1)
+
+    def sort(self, column, order=Qt.AscendingOrder):
+        self.layoutAboutToBeChanged.emit()
+        if column < 0 or column >= len(self._spec) or self._spec[column][0] not in self._base.columns:
+            df = self._base
+        else:
+            key, _, kind = self._spec[column]
+            asc = order in (Qt.AscendingOrder, 0)
+            df = self._base
+            if kind == "seq":
+                df = df.sort_values(key, ascending=asc, kind="mergesort", na_position="last",
+                                    key=lambda s: s.map(lambda t: " → ".join(map(str, t)) if isinstance(t, tuple)
+                                                        else str(t)))
+            else:
+                try:
+                    df = df.sort_values(key, ascending=asc, kind="mergesort", na_position="last")
+                except TypeError:   # tipe campuran -> urut sebagai teks, kosong tetap di bawah
+                    df = df.sort_values(key, ascending=asc, kind="mergesort", na_position="last",
+                                        key=lambda s: s.map(lambda v: None if v is None or
+                                                            (not isinstance(v, (list, tuple)) and pd.isna(v))
+                                                            else str(v)))
+        self._load(df)
+        self.layoutChanged.emit()
+
+
+def make_table_view(model: QAbstractTableModel, sortable: bool = True) -> QTableView:
+    view = QTableView()
+    view.setModel(model)
+    view.setSelectionBehavior(QAbstractItemView.SelectRows)
+    view.setSelectionMode(QAbstractItemView.SingleSelection)
+    view.setAlternatingRowColors(True)
+    view.setWordWrap(False)
+    view.verticalHeader().setDefaultSectionSize(22)
+    view.horizontalHeader().setStretchLastSection(True)
+    if sortable:
+        view.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
+        view.setSortingEnabled(True)
+    return view
+
+
+def fit_columns(view: QTableView, max_width: int = 380) -> None:
+    view.resizeColumnsToContents()
+    for c in range(view.model().columnCount()):
+        if view.columnWidth(c) > max_width:
+            view.setColumnWidth(c, max_width)
+
+
+def reset_sort(view: QTableView) -> None:
+    """Kembali ke urutan asli data (tanpa indikator sort)."""
+    view.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)

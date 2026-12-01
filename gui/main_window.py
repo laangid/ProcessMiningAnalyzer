@@ -25,6 +25,8 @@ from .filter_bar import FilterBar
 from .import_view import ImportView
 from .placeholder import PlaceholderPage
 from .session import SessionController
+from .stats_controller import StatsController
+from .stats_view import StatsView
 
 APP_NAME = "ProcessMiningAnalyzer"
 NEXT_SESSION = "Bagian ini dikerjakan di sesi berikutnya."
@@ -37,6 +39,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.resize(1280, 820)
         self.controller = SessionController(self)
+        self.stats = StatsController(self.controller, self)
 
         # ---- tab bar + bar filter + halaman
         self.tabs = QTabBar()
@@ -82,6 +85,9 @@ class MainWindow(QMainWindow):
         if name == "Import":
             self.import_view = ImportView(self.controller)
             return self.import_view
+        if name == "Statistics":
+            self.stats_view = StatsView(self.stats)
+            return self.stats_view
         return PlaceholderPage(name, NEXT_SESSION, self.controller)
 
     # ================================================================ menu

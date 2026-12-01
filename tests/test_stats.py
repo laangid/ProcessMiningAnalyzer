@@ -252,3 +252,10 @@ def test_limit_on_ties_takes_smallest_values():
     assert list(b.table["value"]) == [1, 2, 5]           # urutan numerik, bukan teks ("100" < "2")
     df2 = pd.DataFrame({CASE: list("abcd"), "x": ["z", "z", "y", "q"]})
     assert list(S.value_frequency(df2, "x", limit=2).table["value"]) == ["z", "q"]
+
+
+def test_global_rows_formatted():
+    st = S.compute_log_stats(mini(), resource_mapped=False)
+    r = dict(S.global_rows(st.glob))
+    assert r["Case"] == "2" and r["Durasi case: rata-rata"] == "2,00 hari"
+    assert r["Event per case: rata-rata"] == "2,50" and r["Mulai"] == "2020-01-01 00:00:00 UTC"

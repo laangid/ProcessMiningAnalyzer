@@ -367,3 +367,25 @@ class RevisionCache:
 
     def get_attribute(self, column: str, current_revision: int):
         return self.attributes.get(column) if self.revision == current_revision else None
+
+
+# ================================================================ teks tampilan
+def global_rows(g: GlobalStats) -> list:
+    """Baris (label, teks) halaman Global; dipakai Statistics view dan scripts/inspect_log.py."""
+    from .formatting import fmt_dec, fmt_days, fmt_int, fmt_ts_utc
+    return [
+        ("Case", fmt_int(g.n_cases)),
+        ("Event", fmt_int(g.n_events)),
+        ("Aktivitas", fmt_int(g.n_activities)),
+        ("Atribut", fmt_int(g.n_attributes)),
+        ("Varian", fmt_int(g.n_variants)),
+        ("Mulai", fmt_ts_utc(g.start)),
+        ("Selesai", fmt_ts_utc(g.end)),
+        ("Durasi case: rata-rata", fmt_days(g.dur_mean)),
+        ("Durasi case: median", fmt_days(g.dur_median)),
+        ("Durasi case: minimum", fmt_days(g.dur_min)),
+        ("Durasi case: maksimum", fmt_days(g.dur_max)),
+        ("Event per case: rata-rata", fmt_dec(g.ev_mean)),
+        ("Event per case: minimum", fmt_int(g.ev_min)),
+        ("Event per case: maksimum", fmt_int(g.ev_max)),
+    ]
