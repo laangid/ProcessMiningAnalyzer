@@ -16,9 +16,9 @@ Aplikasi desktop process mining (Python + PM4Py + PySide6) untuk tugas kelompok 
 4. Discovery, soundness, dan metrik **wajib memakai fungsi PM4Py** dengan parameter default. Jangan mengimplementasikan algoritma atau rumus sendiri, dan jangan melakukan tuning.
 5. Metrik yang gagal ditampilkan sebagai **N/A + penyebab**, bukan 0. Hasil kosong karena aktivitas, atribut, atau nilai tidak ada di log juga harus dijelaskan lewat pesan informatif, jangan diam-diam ditampilkan sebagai 0. Data yang dibuang (mis. baris dengan nilai wajib kosong) harus dilaporkan jumlahnya.
 6. `pm4py.check_soundness` bisa mengembalikan tuple `(bool, diagnostik)`. Ambil status Boolean-nya secara eksplisit, jangan mengevaluasi tuple sebagai True.
-7. **Jangan tampilkan hasil lama seolah hasil baru.** Discovery baru mengosongkan hasil evaluasi lama. Kegagalan menampilkan pesan informatif.
+7. **Jangan tampilkan hasil lama seolah hasil baru.** Discovery baru mengosongkan hasil evaluasi lama. Hasil hitungan background yang selesai setelah log aktif berubah (revision berbeda) dibuang, bukan ditampilkan. Kegagalan menampilkan pesan informatif.
 8. Kedua algoritma dan semua metrik memakai **log aktif yang sama** (log setelah filter stack). Event selalu di-stable-sort per timestamp.
-9. Proses berat dijalankan di background thread (pola `QThreadPool` dari Tahap 1). GUI tidak boleh freeze.
+9. Proses berat dijalankan di background thread (pola `QThreadPool` dari Tahap 1). GUI tidak boleh freeze. Tabel besar memakai model (`QAbstractTableModel` + `QTableView`), bukan `QTableWidget`.
 
 ## 3. Aturan git
 - **Jangan menambahkan atribusi Claude** dalam bentuk apa pun: tanpa trailer `Co-Authored-By: Claude`, tanpa "Generated with Claude Code" di commit atau PR. Commit atas nama pemilik repo.
@@ -31,8 +31,8 @@ Aplikasi desktop process mining (Python + PM4Py + PySide6) untuk tugas kelompok 
 - Versi terverifikasi (1 Des 2026): PM4Py 2.7.23.15, PySide6 6.12.0, pandas 3.1.1, Graphviz 16.1.2.
 - Graphviz terpasang di sistem (dibutuhkan PM4Py untuk render). Kalau `dot` tidak ditemukan, laporkan, jangan diakali.
 - Dataset asli ada di `data/` (tidak di-commit):
-  - BPIC17: ±1,2 juta event, load ±90 detik.
-  - Sepsis: `data/sepsis_cases.xes(.gz)`, 1.050 case, 15.214 event, 16 aktivitas, lifecycle hanya `complete`. **Tidak ada `org:resource`**, hanya `org:group`.
+  - BPIC17: `data/BPI Challenge 2017.xes.gz`, ±1,2 juta event, parse ±70 detik, memori puncak ±2 GB.
+  - Sepsis: `data/sepsis_cases.xes(.gz)`, 1.050 case, 15.214 event, 16 aktivitas, lifecycle hanya `complete`. **Tidak ada `org:resource`**, hanya `org:group`. 96% case punya event dengan timestamp sama (urutan mengikuti file). Atribut seperti `Diagnose`, `Age`, `CRP` adalah atribut event (umumnya hanya di event pertama), bukan `case:*`.
 - Test: `python -m pytest -v`.
 - Verifikasi headless di data asli: `python scripts/inspect_log.py <path> [opsi mapping]` (memanggil modul `analyzer/` yang sama dengan GUI). Claude Code tidak bisa mengoperasikan GUI, jadi pemeriksaan GUI ditulis sebagai checklist manual untuk pemilik repo.
 
@@ -43,14 +43,14 @@ Aplikasi desktop process mining (Python + PM4Py + PySide6) untuk tugas kelompok 
 4. Akhir sesi: tambahkan entri di `docs/progress.md` dengan format di bawah.
 5. Kalau menemukan konflik antara brief dan aturan di file ini, berhenti dan tanyakan.
 
-Format entri `docs/progress.md` (ringkas, maksimal ±40 baris):
+Format entri `docs/progress.md` (ringkas, maksimal ±40 baris di luar checklist):
 ```
 ## Sesi <kode> — <tanggal>
 **Scope:** ...
 **Perubahan:** (file utama + ringkasan)
 **Hasil test:** (jumlah pass/fail)
 **Hasil di data asli:** (angka penting: case/event, waktu, nilai metrik, dll.)
-**Checklist uji manual GUI:** (langkah yang perlu dicoba pemilik repo)
+**Checklist uji manual GUI:** (per langkah: "Lakukan: …" lalu "Cek: …" dengan nilai yang diharapkan; sebut nama tombol/label persis seperti di layar)
 **Kendala / keputusan yang perlu didiskusikan:** ...
 **Langkah berikutnya:** ...
 ```
@@ -58,9 +58,11 @@ Format entri `docs/progress.md` (ringkas, maksimal ±40 baris):
 ## 6. Keputusan desain (final)
 - **Nama**: repo & judul app `ProcessMiningAnalyzer`.
 - **Navigasi utama**: Import · Map · Statistics · Cases · Discovery · Evaluation. **Bar filter** selalu tampil (isi filter stack + "X dari Y case (Z%), N event").
-- **Log session**: satu objek state pusat menyimpan log mentah hasil parse, mapping, log ternormalisasi, filter stack, dan log aktif; memberi tahu GUI setiap kali log aktif berubah. Semua view membaca log aktif dari sini.
+- **Log session**: satu objek state pusat menyimpan log mentah hasil parse, mapping, log ternormalisasi, filter stack, dan log aktif; memberi tahu GUI setiap kali log aktif berubah (`revision` naik). Semua view membaca log aktif dari sini.
 - **Import (F08)**: pilih file `.xes`/`.xes.gz` dari GUI (log sintetis juga dibuka lewat jalur ini). Panel mapping **selalu tampil** (berbeda dari Disco yang mengimpor XES langsung; disengaja agar resource bisa dipetakan), dengan preview baris, terisi otomatis dari atribut standar XES (`case:concept:name`, `concept:name`, `time:timestamp`, `org:resource`) dan bisa diubah via dropdown. Tombol terapkan nonaktif sampai kolom wajib terisi, dengan keterangan apa yang kurang. Loader menormalisasi ke nama kolom standar tanpa menghilangkan atribut asli. Case ID, activity, dan timestamp wajib. **Resource opsional**: kalau `org:resource` tidak ada, biarkan kosong (jangan diam-diam memakai atribut lain), user boleh memetakan atribut lain (mis. `org:group`) secara manual, dan fitur yang butuh resource menampilkan pesan informatif bila kosong. Tampilkan ringkasan (case, event, aktivitas, atribut, rentang waktu) dan pesan error yang jelas untuk file invalid. Impor gagal tidak merusak log yang sedang aktif.
-- **Log aktif**: hasil filter stack atas log ternormalisasi. Dipakai oleh semua tampilan, discovery, dan evaluasi.
+- **Log aktif**: hasil filter stack atas log ternormalisasi. Dipakai oleh semua tampilan, discovery, dan evaluasi. Semua statistik (termasuk durasi case) dihitung dari event yang ada di log aktif (seperti Disco).
+- **Format angka di UI**: gaya Indonesia lewat satu helper (pemisah ribuan titik, desimal koma: `1.050`, `2,86%`, `21,90 hari`). Durasi dalam **hari, 2 desimal** (definisi Tahap 1). Timestamp `YYYY-MM-DD HH:MM:SS` berlabel UTC. Ekspor CSV **tidak** memakai format ini.
+- **Ekspor CSV**: koma sebagai pemisah, titik desimal, encoding UTF-8 dengan BOM (`utf-8-sig`), timestamp ISO 8601 UTC, tanpa pemisah ribuan, hanya kolom `user_columns()` (tanpa kolom bantu). Tiga jenis: daftar case, daftar varian, log aktif.
 - **Filter (ala Disco)**, mode inti saja:
   - Attribute: keep selected / mandatory / forbidden; untuk activity, resource, atau atribut apa pun.
   - Follower: eventually / directly / never eventually / never directly; opsi nilai atribut pada event yang cocok harus **sama** atau **beda** ("4-eyes"); nilai kosong tidak dianggap sama.
@@ -71,8 +73,13 @@ Format entri `docs/progress.md` (ringkas, maksimal ±40 baris):
   - Case subset: N case pertama (deterministik), diberi label jelas.
   - Pakai filter bawaan PM4Py bila tersedia, pandas bila tidak. Tanpa mode trim, time constraint, dan active/waiting time.
 - **Filter stack**: diterapkan berurutan lewat tombol Apply, terlihat, tiap filter bisa dihapus. Ringkasan "X dari Y case (Z%), event tersisa" selalu tampil. Isi filter stack dicatat di setiap hasil discovery/evaluasi. Tanpa copy dataset dan tanpa preset per soal.
-- **Statistics**: overview (case, event, aktivitas, atribut, **jumlah** varian, rentang waktu, durasi case: mean/median/min/max), statistik aktivitas, statistik resource. Tabel varian **tidak** di sini (ada di Cases).
-- **Cases**: daftar varian (frekuensi, %, jumlah event) → daftar case → klik case → trace lengkap (event, timestamp, resource, atribut). Ekspor CSV untuk daftar case dan log aktif.
+- **Statistics**: navigasi kiri ala Disco **Global · Activity · Resource · Attribute**, tanpa chart.
+  - Global: case, event, aktivitas, atribut, **jumlah** varian, rentang waktu, durasi case (mean/median/min/max), event per case (mean/min/max).
+  - Activity: frekuensi event, % event, jumlah case yang memuat, % case.
+  - Resource: kolom sama dengan Activity; pesan informatif bila resource tidak dipetakan.
+  - Attribute: pilih atribut apa pun → tabel nilai (frekuensi event, jumlah case, %); nilai kosong tampil sebagai baris tersendiri, tidak dibuang diam-diam. Atribut dengan nilai unik sangat banyak ditampilkan maksimal 10.000 nilai teratas menurut frekuensi, dengan label yang menyebut jumlah total nilai unik.
+  - Tabel varian **tidak** di sini (ada di Cases).
+- **Cases**: daftar varian (Complete log + varian: nomor, jumlah case, %, panjang trace/jumlah event per case; urut jumlah case menurun, tie-break urutan aktivitas leksikografis) → daftar case (case ID, jumlah event, start, end, durasi) → klik case → trace lengkap (atribut case `case:*` + tabel event: activity, timestamp, resource, atribut event). Pilihan direset saat log aktif berubah. Ekspor CSV daftar case, daftar varian (aktivitas dipisah ` → `), dan log aktif.
 - **Discovery (F09)**: Alpha Miner default dan Inductive Miner `noise_threshold=0.0` pada log aktif; hasil Petri net, im, fm. Catat algoritma, parameter, jumlah case/event, versi PM4Py, waktu discovery (tanpa impor & render).
 - **Viewer Petri net (F10)**: SVG di `QGraphicsView` (zoom, pan, fit), ekspor PNG & SVG, fallback PNG. Di samping gambar: teks initial/final marking + jumlah place/transition/arc.
 - **Evaluation (F11–F12)**: satu tombol "Evaluasi model". Berurutan di background: `pm4py.check_soundness`, `pm4py.fitness_token_based_replay` (tampilkan `log_fitness`), `pm4py.precision_token_based_replay`, `pm4py.generalization_tbr`, `pm4py.simplicity_petri_net`. Tiap baris muncul bertahap: nilai atau N/A + alasan, plus waktu hitung. Panel diberi label model (algoritma, parameter, filter stack, waktu run).
@@ -80,10 +87,10 @@ Format entri `docs/progress.md` (ringkas, maksimal ±40 baris):
 
 ## 7. Warisan Tahap 1 yang dipertahankan
 - Struktur `analyzer/` (logika tanpa GUI) + `gui/` (PySide6, tema terang dipaksa) + `tests/`.
-- Primitif di `analyzer/core.py` dipakai ulang untuk filter bila cocok.
-- Menu per soal (11.7, 11.15 & 11.18, 11.22), mode `--cli`, dan `exercises.py` sebagai fitur sudah/akan dihapus. `exercises.py` + test-nya dipertahankan **hanya sebagai referensi regression** sampai filter generik menggantikannya (Sesi A2).
+- Primitif di `analyzer/core.py` dipakai ulang untuk filter dan statistik bila cocok.
+- Menu per soal, mode `--cli`, dan halaman Overview/Case Explorer lama sudah dihapus. `exercises.py` + test-nya dipertahankan **hanya sebagai referensi regression** sampai filter generik menggantikannya (Sesi A2). Loader lama (`load_xes`/`prepare_dataframe`), `overview.py`, dan `result.py` juga dihapus di A2.
 - Log sintetis `data/synthetic_edge_cases.xes` di-commit dan dibuka lewat Import biasa. Generator `tests/synthetic_log.py` wajib diberi path output (tidak pernah menimpa file secara default).
-- Definisi operasional Tahap 1: stable sort per timestamp; durasi case = event terakhir − pertama dari trace utuh (hari); 11.15/11.18 hanya menghitung event `lifecycle:transition == complete`; resource kosong dibuang.
+- Definisi operasional Tahap 1: stable sort per timestamp; durasi case = event terakhir − pertama (hari) dari event case itu **di log aktif**. Filter level case (mandatory, forbidden, endpoints discard, follower, variation, performance, timeframe, case subset) mempertahankan trace utuh, sehingga durasinya sama dengan trace utuh seperti definisi Tahap 1. Filter level event (Attribute keep selected) memangkas trace, sehingga durasi ikut berubah (perilaku Disco). 11.15/11.18 hanya menghitung event `lifecycle:transition == complete`; resource kosong dibuang.
 
 ## 8. Regression target (BPIC17 harus tetap menghasilkan angka ini lewat filter)
 | Soal | Resep filter | Target |
