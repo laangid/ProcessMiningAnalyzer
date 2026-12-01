@@ -1,10 +1,8 @@
 """Entry point aplikasi ProcessMiningAnalyzer.
 
-GUI : python main.py
-CLI : python main.py --cli "BPI Challenge 2017.xes.gz" [--out folder_hasil]
+Jalankan: python main.py
 """
 
-import argparse
 import os
 import sys
 import warnings
@@ -44,16 +42,6 @@ def force_light_theme(app):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ProcessMiningAnalyzer (PM4Py)")
-    parser.add_argument("--cli", metavar="XES", help="jalankan semua analisis tanpa GUI pada file XES ini")
-    parser.add_argument("--out", metavar="FOLDER", help="folder untuk menyimpan CSV (mode CLI)")
-    args = parser.parse_args()
-
-    if args.cli:
-        from analyzer.cli import run_cli
-        run_cli(args.cli, args.out)
-        return
-
     from PySide6.QtWidgets import QApplication
 
     from gui.main_window import MainWindow

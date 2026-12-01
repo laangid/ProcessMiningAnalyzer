@@ -5,7 +5,7 @@ Modul:
 - core      : fungsi primitif bersama (durasi, contains, endpoint, complete, eventually follows)
 - result    : format hasil analisis standar (AnalysisResult)
 - overview  : statistik dasar event log (F02)
-- exercises : Exercise 11.7 A-E, 11.15, 11.18, 11.22
+- exercises : Exercise 11.7 A-E, 11.15, 11.18, 11.22 (referensi regression, bukan fitur app)
 - export    : ekspor CSV
 """
 

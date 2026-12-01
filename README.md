@@ -66,30 +66,25 @@ Pembacaan BPIC17 (sekitar 1,2 juta event) membutuhkan waktu sekitar 1–3 menit 
    per soal). Ekspor per soal juga tersedia lewat tombol *Export CSV...* di setiap halaman soal.
 8. **File → Muat log sintetis (edge case)** → memuat log uji kecil berisi 11 skenario edge case.
 
-Mode tanpa GUI (opsional, berguna untuk laporan):
-
-```bash
-python main.py --cli "data/BPI Challenge 2017.xes.gz" --out hasil
-```
+> Catatan Tahap 2: halaman per soal (langkah 3–7 di atas) dan mode `--cli` sudah dihapus. Soal
+> Tahap 1 akan dijawab lewat filter generik (sesi berikutnya).
 
 ## 4. Struktur folder
 
 ```
 BPIC17-Analyzer/
-├── main.py                  # entry point (GUI / --cli)
+├── main.py                  # entry point GUI
 ├── requirements.txt
 ├── README.md
 ├── analyzer/                # mesin analisis, tanpa GUI
 │   ├── loader.py            # F01  impor XES via pm4py.read_xes + validasi + urutan event
 │   ├── core.py              # fungsi primitif bersama (durasi, contains, endpoint, complete, ...)
 │   ├── overview.py          # F02  statistik dasar
-│   ├── exercises.py         # F03–F06  Exercise 11.7, 11.15, 11.18, 11.22
+│   ├── exercises.py         # referensi regression Tahap 1 (bukan fitur app)
 │   ├── result.py            # format hasil standar (AnalysisResult)
-│   ├── export.py            # F07  ekspor CSV
-│   └── cli.py               # mode command-line
+│   └── export.py            # F07  ekspor CSV
 ├── gui/                     # PySide6
-│   ├── main_window.py       # sidebar + semua halaman + Case Explorer + Export + About
-│   ├── result_view.py       # tampilan generik satu hasil soal (jawaban, aturan, case, bukti)
+│   ├── main_window.py       # jendela utama
 │   ├── table_model.py       # tabel pandas + pencarian
 │   └── worker.py            # background thread (GUI tidak membeku)
 ├── tests/

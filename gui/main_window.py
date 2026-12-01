@@ -1,7 +1,6 @@
 """Jendela utama aplikasi.
 
-Alur kerja (sesuai instruksi bagian 6):
-Impor XES -> Overview -> Pilih Latihan -> Jalankan Analisis -> Lihat Jawaban -> Periksa Case -> Ekspor
+Sementara (A1a): halaman per soal sudah dihapus; kerangka navigasi ala Disco menyusul.
 """
 
 from __future__ import annotations
@@ -19,17 +18,15 @@ from PySide6.QtWidgets import (QFileDialog, QFormLayout, QFrame, QGridLayout, QG
                                QVBoxLayout, QWidget)
 
 import analyzer
-from analyzer import core, export, exercises, overview
+from analyzer import core, overview
 from analyzer.loader import ACT_COL, CASE_COL, EventLogData, LogValidationError, load_xes
 
 from . import worker
-from .result_view import ResultView
 from .table_model import SearchableTable
 
 APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-PAGES = ["1. Dataset & Status", "2. Overview", "3. Exercise 11.7", "4. Exercise 11.15 & 11.18",
-         "5. Exercise 11.22", "6. Case Explorer", "7. Export", "About"]
+PAGES = ["1. Dataset & Status", "2. Overview", "3. Case Explorer", "About"]
 
 
 def _card(title: str) -> tuple[QFrame, QLabel]:
@@ -62,7 +59,6 @@ class MainWindow(QMainWindow):
 
         self.data: EventLogData | None = None
         self.durations: pd.DataFrame | None = None
-        self.results: dict = {}   # code -> AnalysisResult
         self._busy = False
 
         # ---- sidebar + halaman
@@ -75,11 +71,7 @@ class MainWindow(QMainWindow):
 
         self.stack.addWidget(self._build_dataset_page())
         self.stack.addWidget(self._build_overview_page())
-        self.stack.addWidget(self._build_117_page())
-        self.stack.addWidget(self._build_1115_page())
-        self.stack.addWidget(self._build_1122_page())
         self.stack.addWidget(self._build_explorer_page())
-        self.stack.addWidget(self._build_export_page())
         self.stack.addWidget(self._build_about_page())
 
         central = QWidget()
@@ -189,89 +181,6 @@ class MainWindow(QMainWindow):
         lay.addWidget(tabs, 1)
         return w
 
-    # ================================================================ halaman 3: 11.7
-    def _build_117_page(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("<h2>Exercise 11.7 (A–E)</h2>"
-                             "C dan D memakai aturan <b>contains</b> (case memuat event); "
-                             "E memakai aturan <b>endpoint</b> (event terakhir trace)."))
-        row = QHBoxLayout()
-        self.btn_117 = _run_button("Jalankan analisis 11.7")
-        self.btn_117.clicked.connect(self.run_117)
-        row.addWidget(self.btn_117)
-        row.addStretch(1)
-        lay.addLayout(row)
-        self.tbl_117 = SearchableTable("Ringkasan jawaban", "Cari...")
-        self.tbl_117.setMaximumHeight(210)
-        lay.addWidget(self.tbl_117)
-        self.tabs_117 = QTabWidget()
-        self.rv_117 = {}
-        for code in ["11.7 A", "11.7 B", "11.7 C", "11.7 D", "11.7 E"]:
-            rv = ResultView()
-            rv.open_case.connect(self.show_case)
-            self.rv_117[code] = rv
-            self.tabs_117.addTab(rv, code)
-        self.tbl_117.view.clicked.connect(lambda idx: self.tabs_117.setCurrentIndex(self.tbl_117.proxy.mapToSource(idx).row()))
-        lay.addWidget(self.tabs_117, 1)
-        return w
-
-    # ================================================================ halaman 4: 11.15 & 11.18
-    def _build_1115_page(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("<h2>Exercise 11.15 & 11.18 — Repeated complete & same resource</h2>"
-                             "Hanya event dengan <code>lifecycle:transition = complete</code> yang dihitung."))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Aktivitas:"))
-        self.in_fraud = QLineEdit(exercises.FRAUD)
-        self.in_fraud.setMinimumWidth(260)
-        row.addWidget(self.in_fraud)
-        row.addWidget(QLabel("Minimal complete:"))
-        self.in_min = QSpinBox()
-        self.in_min.setRange(1, 100)
-        self.in_min.setValue(2)
-        row.addWidget(self.in_min)
-        self.btn_1115 = _run_button("Jalankan 11.15 && 11.18")
-        self.btn_1115.clicked.connect(self.run_1115)
-        row.addWidget(self.btn_1115)
-        row.addStretch(1)
-        lay.addLayout(row)
-        lay.addWidget(QLabel("<small>Nama aktivitas dicocokkan tanpa membedakan huruf besar/kecil "
-                             "(BPIC17 menulis 'W_Assess potential fraud').</small>"))
-        self.tabs_1115 = QTabWidget()
-        self.rv_1115 = ResultView()
-        self.rv_1118 = ResultView()
-        for rv, name in [(self.rv_1115, "11.15 — complete ≥ 2×"), (self.rv_1118, "11.18 — oleh resource sama")]:
-            rv.open_case.connect(self.show_case)
-            self.tabs_1115.addTab(rv, name)
-        lay.addWidget(self.tabs_1115, 1)
-        return w
-
-    # ================================================================ halaman 5: 11.22
-    def _build_1122_page(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("<h2>Exercise 11.22 — Eventually follows</h2>"
-                             "Case dipilih jika ada posisi i &lt; j dengan event i = aktivitas pertama dan event j = "
-                             "aktivitas kedua (tidak harus bersebelahan). Berbeda dengan 11.7 E."))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Aktivitas pertama:"))
-        self.in_first = QLineEdit(exercises.CANCELLED)
-        row.addWidget(self.in_first)
-        row.addWidget(QLabel("→ diikuti:"))
-        self.in_second = QLineEdit(exercises.ACCEPTED)
-        row.addWidget(self.in_second)
-        self.btn_1122 = _run_button("Jalankan 11.22")
-        self.btn_1122.clicked.connect(self.run_1122)
-        row.addWidget(self.btn_1122)
-        row.addStretch(1)
-        lay.addLayout(row)
-        self.rv_1122 = ResultView()
-        self.rv_1122.open_case.connect(self.show_case)
-        lay.addWidget(self.rv_1122, 1)
-        return w
-
     # ================================================================ halaman 6: case explorer
     def _build_explorer_page(self) -> QWidget:
         w = QWidget()
@@ -308,27 +217,6 @@ class MainWindow(QMainWindow):
         lay.addWidget(split, 1)
         return w
 
-    # ================================================================ halaman 7: export
-    def _build_export_page(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("<h2>Export</h2>"
-                             "Menjalankan ulang seluruh analisis pada log aktif lalu menyimpan CSV: "
-                             "ringkasan semua jawaban + daftar case dan bukti event per soal.<br>"
-                             "Ekspor per soal juga tersedia di setiap halaman soal (tombol <i>Export CSV...</i>)."))
-        row = QHBoxLayout()
-        self.btn_export_all = _run_button("Jalankan semua & ekspor CSV...")
-        self.btn_export_all.clicked.connect(self.export_all)
-        self.btn_export_dur = QPushButton("Ekspor durasi per case (CSV)...")
-        self.btn_export_dur.clicked.connect(self.export_durations)
-        row.addWidget(self.btn_export_all)
-        row.addWidget(self.btn_export_dur)
-        row.addStretch(1)
-        lay.addLayout(row)
-        self.tbl_summary = SearchableTable("Ringkasan semua jawaban", "Cari...")
-        lay.addWidget(self.tbl_summary, 1)
-        return w
-
     # ================================================================ halaman 8: about
     def _build_about_page(self) -> QWidget:
         import pm4py
@@ -337,8 +225,7 @@ class MainWindow(QMainWindow):
         tb.setOpenExternalLinks(True)
         tb.setHtml(f"""
         <h2>ProcessMiningAnalyzer</h2>
-        <p>Aplikasi Proyek Tahap 1 — menjawab Exercise 11.7 (A–E), 11.15, 11.18, dan 11.22 (Dumas et al.,
-        <i>Fundamentals of BPM</i>, Bab 11) dari event log BPI Challenge 2017.</p>
+        <p>Aplikasi desktop process mining (PM4Py + PySide6).</p>
         <h3>Versi lingkungan</h3>
         <table border="1" cellpadding="4" cellspacing="0">
         <tr><td>Aplikasi</td><td>{analyzer.__version__}</td></tr>
@@ -354,29 +241,13 @@ class MainWindow(QMainWindow):
             urutan asli di file XES dipertahankan (stable sort).</li>
         <li><b>Cycle time</b>: timestamp event terakhir − event pertama dari trace utuh, dalam hari.
             Filter hanya memilih case; event tidak dihapus sebelum durasi dihitung.</li>
-        <li><b>Contains</b> (11.7 C, D): case memuat minimal satu event aktivitas target; dihitung sekali per case.</li>
-        <li><b>Endpoint</b> (11.7 E): event terakhir trace adalah aktivitas target.</li>
-        <li><b>Complete occurrence</b> (11.15): event dengan <code>lifecycle:transition</code> = <code>complete</code>.
-            Status schedule, start, suspend, resume, ate_abort, withdraw tidak dihitung.</li>
-        <li><b>Same resource</b> (11.18): ≥ 2 complete occurrence dalam satu case dengan <code>org:resource</code> identik;
-            resource kosong tidak dianggap sama.</li>
-        <li><b>Eventually follows</b> (11.22): ada posisi i &lt; j, event i = O_Cancelled, event j = O_Accepted;
-            persentase = case cocok / seluruh case log aktif × 100%.</li>
         </ul>
-        <h3>Validasi silang</h3>
-        <p>Setiap jawaban dihitung dengan pandas di atas DataFrame hasil PM4Py, lalu dibandingkan dengan filter bawaan
-        PM4Py bila tersedia (<code>filter_event_attribute_values</code>, <code>filter_end_activities</code>,
-        <code>filter_activities_rework</code>, <code>filter_eventually_follows_relation</code>,
-        <code>get_all_case_durations</code>).</p>
-        <p>Dataset: BPI Challenge 2017, 4TU.ResearchData,
-        <a href="https://doi.org/10.4121/uuid:5f3067df-f10b-45da-b98b-86ae4c7a310b">doi:10.4121/uuid:5f3067df-f10b-45da-b98b-86ae4c7a310b</a></p>
         """)
         return tb
 
     # ================================================================ state helpers
     def _set_loaded_state(self, loaded: bool):
-        for b in (self.btn_117, self.btn_1115, self.btn_1122, self.btn_export_all,
-                  self.btn_export_dur, self.btn_reload):
+        for b in (self.btn_reload,):
             b.setEnabled(loaded and not self._busy)
         for b in (self.btn_open, self.btn_syn):
             b.setEnabled(not self._busy)
@@ -453,16 +324,6 @@ class MainWindow(QMainWindow):
     def _on_loaded(self, payload):
         data, ov, dur = payload
         self.data, self.durations = data, dur
-        self.results.clear()
-        for rv in list(self.rv_117.values()) + [self.rv_1115, self.rv_1118, self.rv_1122]:
-            rv.title.setText("<i>Belum dijalankan untuk dataset ini.</i>")
-            rv.answer.setText("")
-            rv.rule.setText("")
-            rv.meta.setText("")
-            rv.cases.set_df(pd.DataFrame())
-            rv.evidence.set_df(pd.DataFrame())
-        self.tbl_117.set_df(pd.DataFrame())
-        self.tbl_summary.set_df(pd.DataFrame())
 
         self.lbl_file.setText(data.path)
         self.lbl_status.setText(f"<span style='color:#0a0'>Berhasil</span> ({data.load_seconds:.1f} detik)")
@@ -490,46 +351,6 @@ class MainWindow(QMainWindow):
         self._end(f"Dataset siap: {data.n_cases:,} case, {data.n_events:,} event.")
         self.nav.setCurrentRow(1)
 
-    # ================================================================ analisis
-    def _run(self, label, fn, on_done):
-        if not self._need_data():
-            return
-        self._begin(f"Menjalankan {label} ...")
-        data, dur = self.data, self.durations
-        worker.start(lambda progress: fn(data, dur), lambda r: (on_done(r), self._end(f"{label} selesai.")),
-                     self._error, self._log)
-
-    def run_117(self):
-        def done(results):
-            rows = []
-            for r in results:
-                self.results[r.code] = r
-                self.rv_117[r.code].set_result(r, self.data.filename)
-                rows.append({"Kode": r.code, "Pertanyaan": r.question, "Jawaban": r.answer_text(),
-                             "Validasi PM4Py": r.pm4py_check})
-            self.tbl_117.set_df(pd.DataFrame(rows))
-        self._run("Exercise 11.7", lambda d, dur: exercises.analyze_117(d, dur), done)
-
-    def run_1115(self):
-        act, n = self.in_fraud.text().strip() or exercises.FRAUD, self.in_min.value()
-
-        def done(pair):
-            r15, r18 = pair
-            self.results[r15.code], self.results[r18.code] = r15, r18
-            self.rv_1115.set_result(r15, self.data.filename)
-            self.rv_1118.set_result(r18, self.data.filename)
-        self._run("Exercise 11.15 & 11.18",
-                  lambda d, dur: (exercises.analyze_1115(d, act, n, dur), exercises.analyze_1118(d, act, n, dur)), done)
-
-    def run_1122(self):
-        a = self.in_first.text().strip() or exercises.CANCELLED
-        b = self.in_second.text().strip() or exercises.ACCEPTED
-
-        def done(r):
-            self.results[r.code] = r
-            self.rv_1122.set_result(r, self.data.filename)
-        self._run("Exercise 11.22", lambda d, dur: exercises.analyze_1122(d, a, b, dur), done)
-
     # ================================================================ case explorer
     def _open_case_from(self, table: SearchableTable, switch: bool = True):
         cid = table.selected_value(0)
@@ -541,7 +362,7 @@ class MainWindow(QMainWindow):
             return
         trace = core.case_trace(self.data.df, case_id)
         if switch:
-            self.nav.setCurrentRow(PAGES.index("6. Case Explorer"))
+            self.nav.setCurrentRow(PAGES.index("3. Case Explorer"))
         self.in_case.setText(case_id)
         if trace.empty:
             self.ex_header.setText(f"<span style='color:#b00'>Case '{case_id}' tidak ditemukan.</span>")
@@ -552,52 +373,8 @@ class MainWindow(QMainWindow):
         other = [c for c in trace.columns if c not in cols and not c.startswith("_") and c != CASE_COL]
         view = trace[cols + other].dropna(axis=1, how="all")
         d = self.durations.loc[case_id]
-        member = [code for code, r in sorted(self.results.items())
-                  if code not in ("11.7 A", "11.7 B") and case_id in set(r.case_ids)]
-        not_member = [code for code in sorted(self.results) if code not in ("11.7 A", "11.7 B") and code not in member]
         last_act = trace.iloc[-1][ACT_COL]
         txt = (f"<b>{case_id}</b> &mdash; {int(d['n_events'])} event, durasi <b>{d['duration_days']:.4f} hari</b> "
-               f"({d['start']:%Y-%m-%d %H:%M} → {d['end']:%Y-%m-%d %H:%M}). Event terakhir: <b>{last_act}</b>.<br>")
-        if self.results:
-            txt += ("Lolos filter: <b>" + (", ".join(member) or "-") + "</b>"
-                    + (" &nbsp;|&nbsp; Tidak lolos: " + ", ".join(not_member) if not_member else ""))
-        else:
-            txt += "<i>Jalankan analisis soal untuk melihat kategori case ini.</i>"
+               f"({d['start']:%Y-%m-%d %H:%M} → {d['end']:%Y-%m-%d %H:%M}). Event terakhir: <b>{last_act}</b>.")
         self.ex_header.setText(txt)
         self.ex_events.set_df(view)
-
-    # ================================================================ export
-    def export_all(self):
-        if not self._need_data():
-            return
-        folder = QFileDialog.getExistingDirectory(self, "Pilih folder untuk menyimpan CSV")
-        if not folder:
-            return
-        data = self.data
-
-        def job(progress):
-            progress("Menjalankan seluruh analisis...")
-            results = exercises.run_all(data)
-            progress("Menyimpan CSV...")
-            paths = [export.export_summary(results, os.path.join(folder, "ringkasan_semua_jawaban.csv"), data.filename)]
-            for r in results:
-                paths += export.export_result(r, folder, data.filename)
-            return results, paths
-
-        def done(payload):
-            results, paths = payload
-            for r in results:
-                self.results[r.code] = r
-            self.tbl_summary.set_df(pd.DataFrame([r.summary_row() for r in results]))
-            QMessageBox.information(self, "Ekspor selesai", f"{len(paths)} file CSV disimpan di:\n{folder}")
-
-        self._begin("Menjalankan semua analisis & ekspor ...")
-        worker.start(job, lambda p: (done(p), self._end("Ekspor selesai.")), self._error, self._log)
-
-    def export_durations(self):
-        if not self._need_data():
-            return
-        path, _ = QFileDialog.getSaveFileName(self, "Simpan durasi per case", "durasi_per_case.csv", "CSV (*.csv)")
-        if path:
-            export.export_dataframe(self.durations.reset_index(), path)
-            QMessageBox.information(self, "Ekspor selesai", f"Tersimpan: {path}")
