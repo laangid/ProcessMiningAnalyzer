@@ -1,0 +1,99 @@
+# CLAUDE.md — ProcessMiningAnalyzer
+
+Panduan untuk Claude Code di repo ini. Baca seluruhnya sebelum mengerjakan apa pun.
+Bahasa komunikasi: Bahasa Indonesia santai, istilah teknis tetap Bahasa Inggris.
+
+## 1. Tentang proyek
+Aplikasi desktop process mining (Python + PM4Py + PySide6) untuk tugas kelompok mata kuliah Penambangan Data (UNDIP).
+- **Tahap 1 (selesai, tag `tahap1-final`)**: analisis event log BPIC17, menjawab Exercise Bab 11 buku *Fundamentals of BPM* (Dumas dkk.).
+- **Tahap 2 (sedang dikerjakan)**: process discovery (Alpha Miner & Inductive Miner) dan evaluasi kualitas model pada **Sepsis Cases Event Log** (Exercise 11.10), sekaligus merevisi Tahap 1.
+- Arah akhir: tool process mining **general-purpose** yang meniru pola kerja **Fluxicon Disco**: Import → Filter → Map / Statistics / Cases, ditambah Discovery (Petri net) dan Evaluation.
+
+## 2. Aturan keras (jangan dilanggar)
+1. **Tidak ada hard-code** nilai hasil, nama file, atau nama aktivitas di fitur umum. Semua hasil dihitung dari log yang dimuat lewat GUI.
+2. **Tidak ada menu/halaman per soal atau per jawaban** (masukan dosen). Soal Tahap 1 dijawab lewat kombinasi filter generik. Jangan membuat preset filter per soal.
+3. Semua fitur harus bisa dijalankan dari **satu aplikasi GUI terintegrasi**. Logika boleh di modul tanpa GUI, tapi harus dipanggil dari GUI. Tidak ada mode CLI di aplikasi; skrip di `scripts/` hanya alat pengembang untuk verifikasi.
+4. Discovery, soundness, dan metrik **wajib memakai fungsi PM4Py** dengan parameter default. Jangan mengimplementasikan algoritma atau rumus sendiri, dan jangan melakukan tuning.
+5. Metrik yang gagal ditampilkan sebagai **N/A + penyebab**, bukan 0. Hasil kosong karena aktivitas, atribut, atau nilai tidak ada di log juga harus dijelaskan lewat pesan informatif, jangan diam-diam ditampilkan sebagai 0. Data yang dibuang (mis. baris dengan nilai wajib kosong) harus dilaporkan jumlahnya.
+6. `pm4py.check_soundness` bisa mengembalikan tuple `(bool, diagnostik)`. Ambil status Boolean-nya secara eksplisit, jangan mengevaluasi tuple sebagai True.
+7. **Jangan tampilkan hasil lama seolah hasil baru.** Discovery baru mengosongkan hasil evaluasi lama. Kegagalan menampilkan pesan informatif.
+8. Kedua algoritma dan semua metrik memakai **log aktif yang sama** (log setelah filter stack). Event selalu di-stable-sort per timestamp.
+9. Proses berat dijalankan di background thread (pola `QThreadPool` dari Tahap 1). GUI tidak boleh freeze.
+
+## 3. Aturan git
+- **Jangan menambahkan atribusi Claude** dalam bentuk apa pun: tanpa trailer `Co-Authored-By: Claude`, tanpa "Generated with Claude Code" di commit atau PR. Commit atas nama pemilik repo.
+- Pesan commit singkat, deskriptif, dalam Bahasa Indonesia atau Inggris (konsisten per sesi).
+- **Jangan commit dataset** (`.xes`, `.xes.gz` asli di `data/`). Pengecualian: log sintetis untuk test/demo (`data/synthetic_edge_cases.xes`).
+- Jangan push tanpa diminta. Jangan force-push.
+
+## 4. Lingkungan
+- Windows, Python 3.12.0, venv di `venv\`, terminal pengguna **Command Prompt** (bukan PowerShell).
+- Versi terverifikasi (1 Des 2026): PM4Py 2.7.23.15, PySide6 6.12.0, pandas 3.1.1, Graphviz 16.1.2.
+- Graphviz terpasang di sistem (dibutuhkan PM4Py untuk render). Kalau `dot` tidak ditemukan, laporkan, jangan diakali.
+- Dataset asli ada di `data/` (tidak di-commit):
+  - BPIC17: ±1,2 juta event, load ±90 detik.
+  - Sepsis: `data/sepsis_cases.xes(.gz)`, 1.050 case, 15.214 event, 16 aktivitas, lifecycle hanya `complete`. **Tidak ada `org:resource`**, hanya `org:group`.
+- Test: `python -m pytest -v`.
+- Verifikasi headless di data asli: `python scripts/inspect_log.py <path> [opsi mapping]` (memanggil modul `analyzer/` yang sama dengan GUI). Claude Code tidak bisa mengoperasikan GUI, jadi pemeriksaan GUI ditulis sebagai checklist manual untuk pemilik repo.
+
+## 5. Cara kerja per sesi
+1. Setiap sesi punya **brief** dari pemilik repo. Kerjakan hanya scope di brief itu.
+2. **Jelaskan rencana dulu** (file yang diubah/dibuat, pendekatan, risiko), lalu **tunggu persetujuan** sebelum menulis kode.
+3. Jalankan test setelah perubahan. Jalankan juga `scripts/inspect_log.py` di data asli kalau relevan.
+4. Akhir sesi: tambahkan entri di `docs/progress.md` dengan format di bawah.
+5. Kalau menemukan konflik antara brief dan aturan di file ini, berhenti dan tanyakan.
+
+Format entri `docs/progress.md` (ringkas, maksimal ±40 baris):
+```
+## Sesi <kode> — <tanggal>
+**Scope:** ...
+**Perubahan:** (file utama + ringkasan)
+**Hasil test:** (jumlah pass/fail)
+**Hasil di data asli:** (angka penting: case/event, waktu, nilai metrik, dll.)
+**Checklist uji manual GUI:** (langkah yang perlu dicoba pemilik repo)
+**Kendala / keputusan yang perlu didiskusikan:** ...
+**Langkah berikutnya:** ...
+```
+
+## 6. Keputusan desain (final)
+- **Nama**: repo & judul app `ProcessMiningAnalyzer`.
+- **Navigasi utama**: Import · Map · Statistics · Cases · Discovery · Evaluation. **Bar filter** selalu tampil (isi filter stack + "X dari Y case (Z%), N event").
+- **Log session**: satu objek state pusat menyimpan log mentah hasil parse, mapping, log ternormalisasi, filter stack, dan log aktif; memberi tahu GUI setiap kali log aktif berubah. Semua view membaca log aktif dari sini.
+- **Import (F08)**: pilih file `.xes`/`.xes.gz` dari GUI (log sintetis juga dibuka lewat jalur ini). Panel mapping **selalu tampil** (berbeda dari Disco yang mengimpor XES langsung; disengaja agar resource bisa dipetakan), dengan preview baris, terisi otomatis dari atribut standar XES (`case:concept:name`, `concept:name`, `time:timestamp`, `org:resource`) dan bisa diubah via dropdown. Tombol terapkan nonaktif sampai kolom wajib terisi, dengan keterangan apa yang kurang. Loader menormalisasi ke nama kolom standar tanpa menghilangkan atribut asli. Case ID, activity, dan timestamp wajib. **Resource opsional**: kalau `org:resource` tidak ada, biarkan kosong (jangan diam-diam memakai atribut lain), user boleh memetakan atribut lain (mis. `org:group`) secara manual, dan fitur yang butuh resource menampilkan pesan informatif bila kosong. Tampilkan ringkasan (case, event, aktivitas, atribut, rentang waktu) dan pesan error yang jelas untuk file invalid. Impor gagal tidak merusak log yang sedang aktif.
+- **Log aktif**: hasil filter stack atas log ternormalisasi. Dipakai oleh semua tampilan, discovery, dan evaluasi.
+- **Filter (ala Disco)**, mode inti saja:
+  - Attribute: keep selected / mandatory / forbidden; untuk activity, resource, atau atribut apa pun.
+  - Follower: eventually / directly / never eventually / never directly; opsi nilai atribut pada event yang cocok harus **sama** atau **beda** ("4-eyes"); nilai kosong tidak dianggap sama.
+  - Endpoints: discard cases (start/end values).
+  - Timeframe: contained / intersecting / started / completed.
+  - Variation: min/max jumlah case per varian.
+  - Performance: durasi case / jumlah event.
+  - Case subset: N case pertama (deterministik), diberi label jelas.
+  - Pakai filter bawaan PM4Py bila tersedia, pandas bila tidak. Tanpa mode trim, time constraint, dan active/waiting time.
+- **Filter stack**: diterapkan berurutan lewat tombol Apply, terlihat, tiap filter bisa dihapus. Ringkasan "X dari Y case (Z%), event tersisa" selalu tampil. Isi filter stack dicatat di setiap hasil discovery/evaluasi. Tanpa copy dataset dan tanpa preset per soal.
+- **Statistics**: overview (case, event, aktivitas, atribut, **jumlah** varian, rentang waktu, durasi case: mean/median/min/max), statistik aktivitas, statistik resource. Tabel varian **tidak** di sini (ada di Cases).
+- **Cases**: daftar varian (frekuensi, %, jumlah event) → daftar case → klik case → trace lengkap (event, timestamp, resource, atribut). Ekspor CSV untuk daftar case dan log aktif.
+- **Discovery (F09)**: Alpha Miner default dan Inductive Miner `noise_threshold=0.0` pada log aktif; hasil Petri net, im, fm. Catat algoritma, parameter, jumlah case/event, versi PM4Py, waktu discovery (tanpa impor & render).
+- **Viewer Petri net (F10)**: SVG di `QGraphicsView` (zoom, pan, fit), ekspor PNG & SVG, fallback PNG. Di samping gambar: teks initial/final marking + jumlah place/transition/arc.
+- **Evaluation (F11–F12)**: satu tombol "Evaluasi model". Berurutan di background: `pm4py.check_soundness`, `pm4py.fitness_token_based_replay` (tampilkan `log_fitness`), `pm4py.precision_token_based_replay`, `pm4py.generalization_tbr`, `pm4py.simplicity_petri_net`. Tiap baris muncul bertahap: nilai atau N/A + alasan, plus waktu hitung. Panel diberi label model (algoritma, parameter, filter stack, waktu run).
+- **Process Map** (prioritas terakhir): DFG frekuensi/performa dengan slider aktivitas & path, memakai ulang viewer SVG.
+
+## 7. Warisan Tahap 1 yang dipertahankan
+- Struktur `analyzer/` (logika tanpa GUI) + `gui/` (PySide6, tema terang dipaksa) + `tests/`.
+- Primitif di `analyzer/core.py` dipakai ulang untuk filter bila cocok.
+- Menu per soal (11.7, 11.15 & 11.18, 11.22), mode `--cli`, dan `exercises.py` sebagai fitur sudah/akan dihapus. `exercises.py` + test-nya dipertahankan **hanya sebagai referensi regression** sampai filter generik menggantikannya (Sesi A2).
+- Log sintetis `data/synthetic_edge_cases.xes` di-commit dan dibuka lewat Import biasa. Generator `tests/synthetic_log.py` wajib diberi path output (tidak pernah menimpa file secara default).
+- Definisi operasional Tahap 1: stable sort per timestamp; durasi case = event terakhir − pertama dari trace utuh (hari); 11.15/11.18 hanya menghitung event `lifecycle:transition == complete`; resource kosong dibuang.
+
+## 8. Regression target (BPIC17 harus tetap menghasilkan angka ini lewat filter)
+| Soal | Resep filter | Target |
+|---|---|---|
+| 11.7 A/B | tanpa filter | 31.509 case; mean 21,90 hari |
+| 11.7 C | Attribute mandatory (aktivitas soal C, cek `analyze_117`) | 17.228 case; 18,13 hari |
+| 11.7 D | Attribute mandatory (aktivitas soal D) | 3.720 case; 16,88 hari |
+| 11.7 E | Endpoints discard, end = O_Cancelled | 4.436 case; 23,51 hari |
+| 11.15 | Keep selected complete → Follower eventually `W_Assess potential fraud` → sama | 13 case |
+| 11.18 | Keep selected complete → Follower eventually (aktivitas sesuai `analyze_1118`), resource sama & tidak kosong | 3 case |
+| 11.22 | Follower eventually O_Cancelled → O_Accepted | 902 case (2,86%) |
+
+Regression test otomatis memakai log sintetis (`tests/`). Angka BPIC17 diverifikasi lewat `scripts/inspect_log.py` (dan manual di GUI) lalu dicatat di `docs/progress.md`.
