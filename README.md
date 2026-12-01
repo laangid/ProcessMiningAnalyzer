@@ -1,4 +1,8 @@
-# BPIC17 Event Log Analyzer
+# ProcessMiningAnalyzer
+
+> Aplikasi desktop process mining (Python + PM4Py + PySide6). Tahap 1 menganalisis BPIC17;
+> Tahap 2 sedang dikerjakan (process discovery & evaluasi model). Dokumentasi di bawah sebagian
+> masih mengacu Tahap 1 dan akan diperbarui.
 
 Aplikasi desktop Python + PM4Py untuk menjawab **Exercise 11.7 (A–E), 11.15, 11.18, dan 11.22**
 (Dumas et al., *Fundamentals of Business Process Management*, Bab 11) dari event log

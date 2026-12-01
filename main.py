@@ -1,4 +1,4 @@
-"""Entry point aplikasi BPIC17 Event Log Analyzer.
+"""Entry point aplikasi ProcessMiningAnalyzer.
 
 GUI : python main.py
 CLI : python main.py --cli "BPI Challenge 2017.xes.gz" [--out folder_hasil]
@@ -44,7 +44,7 @@ def force_light_theme(app):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="BPIC17 Event Log Analyzer (PM4Py)")
+    parser = argparse.ArgumentParser(description="ProcessMiningAnalyzer (PM4Py)")
     parser.add_argument("--cli", metavar="XES", help="jalankan semua analisis tanpa GUI pada file XES ini")
     parser.add_argument("--out", metavar="FOLDER", help="folder untuk menyimpan CSV (mode CLI)")
     args = parser.parse_args()
@@ -59,7 +59,7 @@ def main():
     from gui.main_window import MainWindow
 
     app = QApplication(sys.argv)
-    app.setApplicationName("BPIC17 Event Log Analyzer")
+    app.setApplicationName("ProcessMiningAnalyzer")
     force_light_theme(app)
     win = MainWindow()
     win.show()

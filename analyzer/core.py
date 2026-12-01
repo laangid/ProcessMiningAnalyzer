@@ -21,8 +21,8 @@ SECONDS_PER_DAY = 86400.0
 def resolve_activity(df: pd.DataFrame, name: str) -> str:
     """Mencocokkan nama aktivitas tanpa membedakan huruf besar/kecil dan spasi berlebih.
 
-    Contoh: soal menulis "W_Assess Potential Fraud", sedangkan BPIC17 memakai
-    "W_Assess potential fraud". Jika tidak ditemukan, nama asli dikembalikan.
+    Contoh: input "Check  Invoice" cocok dengan aktivitas "check invoice" di log.
+    Jika tidak ditemukan, nama asli dikembalikan.
     """
     acts = pd.Series(df[ACT_COL].unique())
     if name in set(acts):
@@ -111,7 +111,7 @@ def eventually_follows(df: pd.DataFrame, first: str, second: str) -> pd.DataFram
     """Case yang punya posisi i < j dengan event i = first dan event j = second.
 
     Kedua event tidak harus bersebelahan. Untuk bukti, diambil pasangan:
-    O_Cancelled PERTAMA dan O_Accepted pertama SESUDAHNYA.
+    kemunculan PERTAMA aktivitas `first` dan kemunculan pertama `second` SESUDAHNYA.
     Hasil: DataFrame per case dengan posisi & timestamp pasangan bukti.
     """
     a = resolve_activity(df, first)

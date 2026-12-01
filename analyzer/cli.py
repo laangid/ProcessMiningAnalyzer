@@ -1,6 +1,6 @@
-"""Mode command-line (opsional) untuk menjalankan semua analisis tanpa GUI.
+"""Mode command-line ProcessMiningAnalyzer (warisan Tahap 1) untuk menjalankan analisis tanpa GUI.
 
-Contoh:  python main.py --cli "BPI Challenge 2017.xes.gz" --out hasil/
+Contoh:  python main.py --cli "event_log.xes.gz" --out hasil/
 """
 
 from __future__ import annotations

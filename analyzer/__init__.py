@@ -1,4 +1,4 @@
-"""Mesin analisis event log BPIC17 (tanpa GUI).
+"""Mesin analisis ProcessMiningAnalyzer (logika tanpa GUI).
 
 Modul:
 - loader    : impor XES via PM4Py + validasi atribut + normalisasi urutan event

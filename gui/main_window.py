@@ -57,7 +57,7 @@ def _run_button(text: str) -> QPushButton:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("BPIC17 Event Log Analyzer — Exercise Bab 11 FBPM (PM4Py)")
+        self.setWindowTitle("ProcessMiningAnalyzer")
         self.resize(1280, 820)
 
         self.data: EventLogData | None = None
@@ -126,7 +126,7 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.addWidget(QLabel("<h2>Dataset & Status</h2>"
-                             "Pilih file event log BPIC17 (.xes atau .xes.gz). File dibaca dengan <code>pm4py.read_xes</code>."))
+                             "Pilih file event log (.xes atau .xes.gz). File dibaca dengan <code>pm4py.read_xes</code>."))
         row = QHBoxLayout()
         self.btn_open = _run_button("Buka file XES...")
         self.btn_open.clicked.connect(self.open_file)
@@ -336,7 +336,7 @@ class MainWindow(QMainWindow):
         tb = QTextBrowser()
         tb.setOpenExternalLinks(True)
         tb.setHtml(f"""
-        <h2>BPIC17 Event Log Analyzer</h2>
+        <h2>ProcessMiningAnalyzer</h2>
         <p>Aplikasi Proyek Tahap 1 — menjawab Exercise 11.7 (A–E), 11.15, 11.18, dan 11.22 (Dumas et al.,
         <i>Fundamentals of BPM</i>, Bab 11) dari event log BPI Challenge 2017.</p>
         <h3>Versi lingkungan</h3>

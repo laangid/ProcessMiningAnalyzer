@@ -79,7 +79,7 @@ def load_xes(path: str, progress: Optional[Callable[[str], None]] = None) -> Eve
 
     import pm4py  # import di sini agar GUI tetap cepat terbuka
 
-    _report(progress, f"Membaca {os.path.basename(path)} dengan PM4Py (bisa beberapa menit untuk BPIC17)...")
+    _report(progress, f"Membaca {os.path.basename(path)} dengan PM4Py (log besar bisa memakan beberapa menit)...")
     t0 = time.time()
     try:
         df = pm4py.read_xes(path)
