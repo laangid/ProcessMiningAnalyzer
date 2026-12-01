@@ -1,0 +1,150 @@
+"""Objek state pusat (LogSession), logika murni tanpa Qt.
+
+Menyimpan satu log yang sedang dipakai aplikasi:
+    raw         : RawLog hasil parse (dipakai lagi untuk mapping ulang tanpa parse ulang)
+    mapping     : ColumnMapping aktif
+    normalized  : NormalizedLog (hasil mapping + normalisasi)
+    filters     : filter stack (list LogFilter), diterapkan berurutan
+    active      : log aktif = hasil filter stack atas normalized.df
+    revision    : naik setiap kali log aktif berubah (dipakai untuk mendeteksi hasil basi)
+
+Aturan penting: load() hanya mengganti state bila normalisasi SUKSES. Impor atau
+mapping yang gagal tidak menyentuh log yang sedang aktif.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Protocol
+
+import pandas as pd
+
+from .loader import ACT_COL, CASE_COL, TIME_COL, RawLog
+from .mapping import ColumnMapping, NormalizedLog, normalize, user_columns
+
+
+class LogFilter(Protocol):
+    """Kontrak filter untuk A2: menerima DataFrame log, mengembalikan DataFrame hasil filter."""
+
+    def apply(self, df: pd.DataFrame) -> pd.DataFrame: ...
+
+    def describe(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class FilterStatus:
+    active_cases: int
+    total_cases: int
+    active_events: int
+    total_events: int
+
+    @property
+    def case_pct(self) -> float:
+        return 100.0 * self.active_cases / self.total_cases if self.total_cases else 0.0
+
+    def text(self) -> str:
+        return (f"{self.active_cases:,} dari {self.total_cases:,} case ({self.case_pct:.1f}%) "
+                f"· {self.active_events:,} event")
+
+
+@dataclass(frozen=True)
+class LogSummary:
+    path: str
+    filename: str
+    n_cases: int
+    n_events: int
+    n_activities: int
+    attributes: list
+    start: pd.Timestamp
+    end: pd.Timestamp
+    resource_source: str | None
+    parse_seconds: float
+    warnings: list = field(default_factory=list)
+
+    @property
+    def time_range_text(self) -> str:
+        fmt = "%Y-%m-%d %H:%M:%S"
+        return f"{self.start.tz_convert('UTC'):{fmt}} – {self.end.tz_convert('UTC'):{fmt}} (UTC)"
+
+    @property
+    def resource_text(self) -> str:
+        return f"dipetakan dari '{self.resource_source}'" if self.resource_source else "tidak dipetakan"
+
+    def lines(self) -> list:
+        """Ringkasan sebagai baris teks (dipakai panel Import dan scripts/inspect_log.py)."""
+        out = [
+            f"File          : {self.path}",
+            f"Case          : {self.n_cases:,}",
+            f"Event         : {self.n_events:,}",
+            f"Aktivitas     : {self.n_activities:,}",
+            f"Atribut ({len(self.attributes)})  : {', '.join(self.attributes)}",
+            f"Rentang waktu : {self.time_range_text}",
+            f"Resource      : {self.resource_text}",
+        ]
+        out += [f"PERINGATAN    : {w}" for w in self.warnings] or ["Peringatan    : tidak ada"]
+        return out
+
+
+class LogSession:
+    def __init__(self):
+        self.raw: RawLog | None = None
+        self.mapping: ColumnMapping | None = None
+        self.normalized: NormalizedLog | None = None
+        self.filters: list = []
+        self.active: pd.DataFrame | None = None
+        self.revision: int = 0
+
+    # ---------------------------------------------------------------- muat log
+    @property
+    def has_log(self) -> bool:
+        return self.normalized is not None
+
+    def load(self, raw: RawLog, mapping: ColumnMapping) -> NormalizedLog:
+        """Normalisasi lalu commit. Bila normalize() gagal (MappingError), state lama tetap utuh."""
+        norm = normalize(raw.df, mapping)
+        self.commit(raw, norm)
+        return norm
+
+    def commit(self, raw: RawLog, norm: NormalizedLog) -> None:
+        """Pasang log yang sudah dinormalisasi (mis. di background thread). Filter stack di-reset."""
+        self.raw, self.mapping, self.normalized = raw, norm.mapping, norm
+        self.filters = []
+        self._recompute()
+
+    # ---------------------------------------------------------------- filter stack (A2)
+    def set_filters(self, filters: list) -> None:
+        if not self.has_log:
+            raise RuntimeError("Belum ada log.")
+        self.filters = list(filters)
+        self._recompute()
+
+    def _recompute(self) -> None:
+        df = self.normalized.df
+        for f in self.filters:
+            df = f.apply(df)
+        self.active = df
+        self.revision += 1
+
+    def filter_description(self) -> list:
+        return [f.describe() for f in self.filters]
+
+    def filter_status(self) -> FilterStatus | None:
+        if not self.has_log:
+            return None
+        full, act = self.normalized.df, self.active
+        return FilterStatus(active_cases=int(act[CASE_COL].nunique()), total_cases=int(full[CASE_COL].nunique()),
+                            active_events=int(len(act)), total_events=int(len(full)))
+
+    # ---------------------------------------------------------------- ringkasan
+    def summary(self) -> LogSummary | None:
+        """Ringkasan log hasil impor (log ternormalisasi, sebelum filter)."""
+        if not self.has_log:
+            return None
+        df = self.normalized.df
+        return LogSummary(
+            path=self.raw.path, filename=self.raw.filename,
+            n_cases=int(df[CASE_COL].nunique()), n_events=int(len(df)), n_activities=int(df[ACT_COL].nunique()),
+            attributes=user_columns(df), start=df[TIME_COL].min(), end=df[TIME_COL].max(),
+            resource_source=self.mapping.resource, parse_seconds=self.raw.parse_seconds,
+            warnings=list(self.normalized.warnings),
+        )
