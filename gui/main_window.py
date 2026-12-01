@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (QLabel, QMainWindow, QMessageBox, QProgressBar, Q
 
 import analyzer
 
+from .cases_view import CasesView
 from .filter_bar import FilterBar
 from .import_view import ImportView
 from .placeholder import PlaceholderPage
@@ -88,6 +89,9 @@ class MainWindow(QMainWindow):
         if name == "Statistics":
             self.stats_view = StatsView(self.stats)
             return self.stats_view
+        if name == "Cases":
+            self.cases_view = CasesView(self.stats)
+            return self.cases_view
         return PlaceholderPage(name, NEXT_SESSION, self.controller)
 
     # ================================================================ menu
