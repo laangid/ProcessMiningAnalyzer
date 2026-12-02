@@ -1,0 +1,16 @@
+{
+  "schema": "ProcessMiningAnalyzer.filter_stack",
+  "version": 1,
+  "filters": [
+    {
+      "type": "attribute",
+      "mode": "mandatory",
+      "params": {
+        "column": "concept:name",
+        "values": [
+          "O_Accepted"
+        ]
+      }
+    }
+  ]
+}

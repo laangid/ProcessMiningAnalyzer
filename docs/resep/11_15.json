@@ -1,0 +1,29 @@
+{
+  "schema": "ProcessMiningAnalyzer.filter_stack",
+  "version": 1,
+  "filters": [
+    {
+      "type": "attribute",
+      "mode": "keep_selected",
+      "params": {
+        "column": "lifecycle:transition",
+        "values": [
+          "complete"
+        ]
+      }
+    },
+    {
+      "type": "follower",
+      "mode": "eventually",
+      "params": {
+        "reference": [
+          "W_Assess potential fraud"
+        ],
+        "follower": [
+          "W_Assess potential fraud"
+        ],
+        "condition": null
+      }
+    }
+  ]
+}

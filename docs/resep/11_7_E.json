@@ -1,0 +1,21 @@
+{
+  "schema": "ProcessMiningAnalyzer.filter_stack",
+  "version": 1,
+  "filters": [
+    {
+      "type": "endpoints",
+      "mode": "discard_cases",
+      "params": {
+        "column": "concept:name",
+        "start": {
+          "all": true
+        },
+        "end": {
+          "values": [
+            "O_Cancelled"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,15 +1,18 @@
 """Alat pengembang: verifikasi headless impor + mapping pada log asli.
 
 BUKAN fitur aplikasi dan tidak terhubung ke entry point app. Memakai fungsi yang
-SAMA dengan GUI (read_xes_raw, auto_mapping, LogSession, core.case_durations,
-analyzer.stats, analyzer.export); tidak ada logika sendiri.
+SAMA dengan GUI (read_xes_raw, auto_mapping, LogSession, analyzer.filters,
+core.case_durations, analyzer.stats, analyzer.export); tidak ada logika sendiri.
 
 Pemakaian:
     python scripts/inspect_log.py <path.xes[.gz]> [--case KOL] [--activity KOL]
                                   [--timestamp KOL] [--resource KOL]
-                                  [--stats] [--export DIR]
+                                  [--filters FILE] [--stats] [--export DIR]
 Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
 "--resource none" memaksa resource tidak dipetakan.
+--filters FILE: terapkan filter stack dari file JSON (format analyzer.filters, mis.
+                docs/resep/*.json) dengan LogSession.set_filters, kode yang sama dengan GUI.
+                --stats dan --export lalu bekerja atas log aktif hasil filter.
 --stats       : Global lengkap, 10 aktivitas teratas, jumlah varian + 5 varian teratas,
                 10 resource teratas (atau status "tidak tersedia").
 --export DIR  : tulis CSV daftar case, daftar varian, dan log aktif ke DIR
@@ -31,6 +34,7 @@ if hasattr(sys.stdout, "reconfigure"):   # karakter seperti "→" tidak membuat 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import core  # noqa: E402
+from analyzer.filters import FilterError, load_stack  # noqa: E402
 from analyzer.export import EXPORT_KINDS, default_filename, export_kind  # noqa: E402
 from analyzer.formatting import fmt_days, fmt_int, fmt_pct, fmt_seconds  # noqa: E402
 from analyzer.loader import LogValidationError, read_xes_raw  # noqa: E402
@@ -44,9 +48,18 @@ def main(argv=None) -> int:
     p.add_argument("path")
     for role in ("case", "activity", "timestamp", "resource"):
         p.add_argument(f"--{role}", metavar="KOL")
+    p.add_argument("--filters", metavar="FILE", help="terapkan filter stack dari file JSON")
     p.add_argument("--stats", action="store_true", help="cetak statistik log aktif")
     p.add_argument("--export", metavar="DIR", help="tulis ketiga CSV ke folder DIR")
     args = p.parse_args(argv)
+
+    stack = None
+    if args.filters:
+        try:
+            stack = load_stack(args.filters)
+        except (OSError, FilterError) as exc:
+            print("FILE FILTER TIDAK VALID:", exc)
+            return 1
 
     try:
         raw = read_xes_raw(args.path, progress=lambda m: print("..", m))
@@ -73,9 +86,31 @@ def main(argv=None) -> int:
     print()
     for line in session.summary().lines():
         print(line)
+    if stack is not None:
+        print()
+        print(f"== Filter stack: {args.filters} ({fmt_int(len(stack))} filter) ==")
+        try:
+            result = session.set_filters(stack)
+        except FilterError as exc:
+            print("FILTER TIDAK BISA DITERAPKAN:")
+            for line in str(exc).splitlines():
+                print("  -", line)
+            return 1
+        if not result.steps:
+            print("  (stack kosong: log aktif = log ternormalisasi)")
+        for st in result.steps:
+            print(f"  {st.index}. {st.label}")
+            print(f"     -> {fmt_int(st.n_cases)} case, {fmt_int(st.n_events)} event, {fmt_seconds(st.seconds, 2)}")
+            for note in st.notes:
+                print("     CATATAN:", note)
+        print(f"  Total waktu terapkan: {fmt_seconds(result.seconds, 2)}")
+        print()
     dur = core.case_durations(session.active)["duration_days"]
-    print(f"Durasi case   : mean {fmt_days(dur.mean())}, median {fmt_days(dur.median())} "
-          "(event terakhir - pertama, log aktif)")
+    if stack is not None and not len(session.active):
+        print("Durasi case   : tidak ada (0 case lolos filter)")
+    else:
+        print(f"Durasi case   : mean {fmt_days(dur.mean())}, median {fmt_days(dur.median())} "
+              "(event terakhir - pertama, log aktif)")
     print(f"Filter        : {session.filter_status().text()}")
     print(f"Waktu         : parse {fmt_seconds(raw.parse_seconds)}, normalisasi {fmt_seconds(t_norm)}")
 

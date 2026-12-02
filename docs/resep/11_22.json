@@ -1,0 +1,19 @@
+{
+  "schema": "ProcessMiningAnalyzer.filter_stack",
+  "version": 1,
+  "filters": [
+    {
+      "type": "follower",
+      "mode": "eventually",
+      "params": {
+        "reference": [
+          "O_Cancelled"
+        ],
+        "follower": [
+          "O_Accepted"
+        ],
+        "condition": null
+      }
+    }
+  ]
+}
