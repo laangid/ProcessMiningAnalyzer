@@ -1,0 +1,225 @@
+"""Alat pengembang: ukur responsivitas GUI (offscreen) saat discovery + render + viewer.
+
+BUKAN fitur aplikasi dan tidak dijalankan pytest. Memakai MainWindow asli: log dipasang ke
+SessionController (seperti setelah "Gunakan mapping"), filter stack opsional diterapkan lewat
+controller.apply_filters (jalur Apply GUI), lalu tombol "Jalankan <algoritma>" di halaman
+Discovery diklik dan event loop Qt berjalan sungguhan (QEventLoop) sampai model tampil.
+
+Yang diukur per algoritma:
+- waktu dari klik sampai model tampil, waktu discovery & render (RunRecord);
+- jeda event loop: QTimer 10 ms di main thread, selisih antar-timeout (maks, p99, jumlah > 100 ms
+  dan > 1 s). Discovery berjalan di thread worker tetapi memegang GIL; jeda besar = GUI tersendat;
+- viewer: Fit, zoom pertama (+), 100%, dan pan (geser scrollbar), masing-masing dengan
+  repaint paksa (viewport().repaint(), sinkron).
+
+Pemakaian:
+    python scripts/measure_gui.py <path.xes[.gz]> [--case KOL] [--activity KOL] [--timestamp KOL]
+                                  [--resource KOL|none] [--filters FILE] [--alg alpha|inductive ...]
+                                  [--cache FILE.pkl] [--size 1366x768]
+--alg     : boleh diulang; default alpha lalu inductive (urutan demo).
+--cache   : pickle (RawLog, NormalizedLog). Bila FILE ada -> dibaca (tanpa parse); bila belum ->
+            parse lalu ditulis. Taruh di folder scratch DI LUAR repo dan hapus sendiri sesudahnya
+            (CLAUDE.md §5.8). Cache dibuat oleh versi kode yang sama; jangan dipakai lintas versi.
+Angka offscreen memakai raster software; di layar asli bisa sedikit berbeda.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import pickle
+import statistics
+import sys
+import time
+import warnings
+from dataclasses import replace
+
+warnings.filterwarnings("ignore")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.path.isdir(r"C:\Windows\Fonts"):
+    os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")   # ukuran teks realistis di offscreen
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from analyzer.discovery import ALGORITHMS  # noqa: E402
+from analyzer.filters import FilterError, load_stack  # noqa: E402
+from analyzer.formatting import fmt_int  # noqa: E402
+from analyzer.loader import LogValidationError, read_xes_raw  # noqa: E402
+from analyzer.mapping import MappingError, auto_mapping, normalize  # noqa: E402
+
+PROBE_MS = 10
+
+
+class LoopProbe:
+    """Catat selisih antar-timeout QTimer di main thread (jeda event loop)."""
+
+    def __init__(self):
+        self.timer = QTimer()
+        self.timer.setInterval(PROBE_MS)
+        self.timer.timeout.connect(self._tick)
+        self.gaps: list = []
+        self._last = None
+
+    def _tick(self):
+        now = time.perf_counter()
+        if self._last is not None:
+            self.gaps.append(now - self._last)
+        self._last = now
+
+    def start(self):
+        self.gaps, self._last = [], time.perf_counter()
+        self.timer.start()
+
+    def stop(self):
+        self.timer.stop()
+        self._tick()
+
+    def summary(self) -> str:
+        g = sorted(self.gaps)
+        if not g:
+            return "jeda event loop: -"
+        p99 = g[min(len(g) - 1, int(0.99 * len(g)))]
+        return (f"jeda event loop: maks {g[-1] * 1000:.0f} ms, p99 {p99 * 1000:.0f} ms, median "
+                f"{statistics.median(g) * 1000:.0f} ms, >100 ms: {sum(x > 0.1 for x in g)}x, "
+                f">1 s: {sum(x > 1 for x in g)}x ({len(g)} tick)")
+
+
+def wait_signal(signal, cond) -> None:
+    """Jalankan event loop sungguhan sampai cond() benar (dicek setiap signal di-emit)."""
+    if cond():
+        return
+    loop = QEventLoop()
+
+    def check(*_):
+        if cond():
+            loop.quit()
+    signal.connect(check)
+    loop.exec()
+    signal.disconnect(check)
+
+
+def timed_ms(fn, viewer) -> float:
+    t0 = time.perf_counter()
+    fn()
+    viewer.viewport().repaint()
+    return (time.perf_counter() - t0) * 1000
+
+
+def load_log(args):
+    if args.cache and os.path.exists(args.cache):
+        t0 = time.perf_counter()
+        with open(args.cache, "rb") as fh:
+            raw, norm = pickle.load(fh)
+        print(f"Cache dibaca  : {args.cache} ({time.perf_counter() - t0:.1f} s)")
+        return raw, norm
+    t0 = time.perf_counter()
+    raw = read_xes_raw(args.path)
+    t_parse = time.perf_counter() - t0
+    mapping = auto_mapping(raw.df.columns)
+    overrides = {r: getattr(args, r) for r in ("case", "activity", "timestamp", "resource") if getattr(args, r)}
+    if overrides.get("resource", "").lower() == "none":
+        overrides["resource"] = None
+    mapping = replace(mapping, **overrides)
+    norm = normalize(raw.df, mapping)
+    print(f"Parse + map   : {t_parse:.1f} s + {time.perf_counter() - t0 - t_parse:.1f} s")
+    if args.cache:
+        with open(args.cache, "wb") as fh:
+            pickle.dump((raw, norm), fh, protocol=pickle.HIGHEST_PROTOCOL)
+        print(f"Cache ditulis : {args.cache}")
+    return raw, norm
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description="Ukur responsivitas GUI discovery (alat dev, offscreen).")
+    p.add_argument("path")
+    for role in ("case", "activity", "timestamp", "resource"):
+        p.add_argument(f"--{role}", metavar="KOL")
+    p.add_argument("--filters", metavar="FILE")
+    p.add_argument("--alg", action="append", choices=list(ALGORITHMS))
+    p.add_argument("--cache", metavar="FILE.pkl")
+    p.add_argument("--size", default="1366x768")
+    args = p.parse_args(argv)
+    algs = args.alg or ["alpha", "inductive"]
+    width, height = (int(x) for x in args.size.lower().split("x"))
+
+    app = QApplication.instance() or QApplication([])
+    from gui.main_window import MainWindow
+    try:
+        stack = load_stack(args.filters) if args.filters else None
+        raw, norm = load_log(args)
+    except (OSError, FilterError, LogValidationError, MappingError) as exc:
+        print("GAGAL:", exc)
+        return 1
+
+    w = MainWindow()
+    w.resize(width, height)
+    w.show()
+    w.tabs.setCurrentIndex(w.stack.indexOf(w.discovery_view))
+    c = w.controller
+    c.session.commit(raw, norm)
+    c.log_loaded.emit()
+    c.active_log_changed.emit()
+    if stack is not None:
+        t0 = time.perf_counter()
+        if not c.apply_filters(stack):
+            print("Filter stack ditolak.")
+            return 1
+        wait_signal(c.busy_changed, lambda: not c.busy)
+        print(f"Apply filter  : {time.perf_counter() - t0:.2f} s")
+    st = c.session.filter_status()
+    print(f"Log aktif     : {raw.filename}, {fmt_int(st.active_cases)} case, {fmt_int(st.active_events)} event, "
+          f"{len(c.session.filters)} filter; jendela {width}×{height}")
+
+    v = w.discovery_view
+    viewer = v.viewer
+    probe = LoopProbe()
+    for alg in algs:
+        wait_signal(c.busy_changed, lambda: not c.busy)
+        print()
+        print(f"== {ALGORITHMS[alg].label} ==")
+        probe.start()
+        t0 = time.perf_counter()
+        v.run_buttons[alg].click()
+        wait_signal(c.model_changed, lambda: not c.busy)
+        app.processEvents()
+        wall = time.perf_counter() - t0
+        probe.stop()
+        m = c.model
+        if m is None:
+            print("Tidak ada model:", c.model_message.splitlines()[0])
+            continue
+        rec = m.record
+        cnt = rec.counts
+        print(f"Model         : {cnt.places} place, {cnt.transitions} transition ({cnt.labeled_transitions} + "
+              f"{cnt.silent_transitions}), {cnt.arcs} arc; {rec.initial_marking} -> {rec.final_marking}")
+        print(f"Waktu         : klik→tampil {wall:.2f} s; persiapan {rec.preparation_s:.3f} s, discovery "
+              f"{rec.discovery_s:.3f} s, render {rec.render_s if rec.render_s is None else round(rec.render_s, 3)} s")
+        print(probe.summary())
+        if not viewer.has_content:
+            print("Viewer kosong:", viewer.message.splitlines()[0] if viewer.message else "-")
+            continue
+        br = viewer.scene().sceneRect()
+        print(f"Viewer        : {viewer.kind}, {br.width():.0f}×{br.height():.0f} pt, viewport "
+              f"{viewer.viewport().width()}×{viewer.viewport().height()} px, Fit {viewer.scale_factor * 100:.1f}%")
+        t_fit = timed_ms(viewer.fit, viewer)
+        t_zoom1 = timed_ms(viewer.zoom_in, viewer)
+        t_zoom2 = timed_ms(viewer.zoom_in, viewer)
+        t_100 = timed_ms(viewer.zoom_100, viewer)
+        hs = viewer.horizontalScrollBar()
+        pans = []
+        for i in range(10):
+            pans.append(timed_ms(lambda i=i: hs.setValue(hs.minimum() + (hs.maximum() - hs.minimum()) * i // 9), viewer))
+        t_z200 = timed_ms(lambda: viewer.zoom_by(2.0), viewer)
+        print(f"Viewer (ms)   : Fit {t_fit:.0f}, zoom pertama {t_zoom1:.0f}, zoom kedua {t_zoom2:.0f}, 100% {t_100:.0f}, "
+              f"pan@100% rata-rata {statistics.mean(pans):.0f} / maks {max(pans):.0f}, zoom 200% {t_z200:.0f}")
+        viewer.fit()
+    w.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
