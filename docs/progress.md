@@ -176,3 +176,38 @@ Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
 - Parse BPIC17 tetap membuat event loop tersendat ±1 s sesekali (PM4Py, sudah ada sejak A1a).
 
 **Langkah berikutnya:** A2b (Timeframe, Variation, Performance, Case subset; output XES deterministik; header preview Import).
+
+## Sesi A2b-1 — 2026-12-02
+**Scope:** langkah 1–4 brief A2b (dipotong setelah langkah 4, lalu push): `CLAUDE.md`, filter Timeframe / Case subset / Variation / Performance (logika + test, tanpa GUI), ekspor XES deterministik + `inspect_log.py --export-xes`. Langkah 5–8 (editor GUI, Simpan/Muat stack, menu ekspor XES, header preview Import, README) → A2b-2.
+
+**Perubahan:**
+- `ff14f80` `CLAUDE.md` versi pemilik repo.
+- `9c09680` `analyzer/filters.py`: `TimeframeFilter` (contained / intersecting / started / completed, batas UTC inklusif, batas tanpa zona dianggap UTC) dan `CaseSubsetFilter` (`first_by_start`: urut waktu mulai, tie-break case ID sebagai teks). JSON: `{"start": {"$datetime": …}, "end": …}`, `{"n": 500}`.
+- `d8f00f3` `VariationFilter` (`cases_per_variant`, `{"min": 2, "max": null}`) memakai definisi varian yang sama dengan Cases: `stats._segments` → publik `case_segments`, plus `stats.variant_keys` (dipakai `compute_variants` dan filter). `PerformanceFilter` (`duration` dalam detik / `events`, max `null` = tanpa batas).
+- `b48d923` `analyzer/xes_export.py` (penulis XES sendiri, streaming per ±100 ribu event di batas case, tulis ke `.tmp` lalu rename; gzip `mtime=0`, tanpa nama file). `analyzer/loader.py`: `RawLog.log_attributes` dibaca lewat iterparse yang berhenti di `<trace>` pertama; gagal → kosong + `log_attr_warning`, impor tetap jalan. `inspect_log.py`: `--export-xes FILE` (bisa digabung `--filters`), mencetak jumlah atribut log + isi atribut `pma:*`.
+- Semua filter baru memakai pandas/NumPy; PM4Py jadi pembanding di test (lihat angka di bawah: dengan input yang sama, versi kita lebih cepat).
+
+**Hasil test:** `python -m pytest -v` → **375 passed**, 0 failed (297 lama + 23 Timeframe/Case subset + 33 Variation/Performance + 22 XES).
+
+**Hasil di data asli** (`inspect_log.py --filters`, JSON di luar repo):
+- **Sepsis** (1.050 case): Variation min 2 → **266 case, 2.038 event, 62 varian**; Performance durasi > 28 hari (min 2.419.201 s) → **214 case, 4.633 event**; event ≥ 20 → **161 case, 5.002 event**; Timeframe contained 2014 → **848 case, 12.120 event**; Case subset 500 → **500 case, 7.090 event**. Semua ≤ 0,02 s.
+- **Varian vs `pm4py.get_variants`:** Sepsis 846 = 846, BPIC17 15.930 = 15.930; Variation min 2 identik dengan `pm4py.filter_variants` (Sepsis 266 case/62 varian, BPIC17 17.602 case/2.023 varian). Tidak ada temuan beda untuk sesi B.
+- **BPIC17** (rentang uji 2016-04-09 – 2016-07-18; kita vs PM4Py pada df yang sama, semua **identik**): contained 5.846 case 0,44 s vs 0,66 s; intersecting 9.873 case 0,55 vs 0,93; started 8.316 case 0,52 s; completed 7.401 case 0,52 s; Case subset 500 → 500 case 0,50 s; Variation min 2 → 17.602 case 1,14 s; durasi > 28 hari 11.584 case 0,63 vs 0,86; event ≥ 20 29.840 case 0,88 vs 1,71.
+- **Ekspor XES Sepsis** → impor ulang: **1.050 case, 15.214 event, 846 varian**; 32 atribut, nilai dan dtype setiap kolom identik, urutan case/event sama; 176.271 byte (.xes.gz), 0,1 s; ekspor ulang byte-identik.
+- **Ekspor XES BPIC17** (.xes.gz): **13,7 s**, **25,8 MiB**, alokasi puncak selama ekspor 125 MiB (working set proses 1,8 GiB sebelum/sesudah; puncak proses 3,0 GiB dari parse). Ekspor ulang byte-identik (SHA-256 sama); impor ulang 31.509 case / 1.202.267 event / 15.930 varian, semua kolom identik. File uji sudah dihapus.
+- **Atribut log** BPIC17 .xes.gz: **0,45 s** (pertama 1,07 s). Header BPIC17 memuat ±131 ribu elemen atribut log bersarang (`meta_*`) sebelum `<trace>` pertama, jadi waktu ini bawaan file; Sepsis 0,01 s.
+
+**Checklist uji manual** (Command Prompt, dari folder repo):
+- (a) Lakukan: `python main.py` → Import → **Buka file XES...** → `data\synthetic_edge_cases.xes` → **Gunakan mapping** → **Filter…** → **Tambah ▾ → Attribute**, *Mandatory*, centang `O_Accepted` → **Apply**. Cek: aplikasi terbuka tanpa error; bar "5 dari 11 case (45,45%) · 17 event"; Statistics › Global **Durasi case: rata-rata 7,60 hari**.
+- (b) Lakukan: simpan teks `{"schema": "ProcessMiningAnalyzer.filter_stack", "version": 1, "filters": [{"type": "variation", "mode": "cases_per_variant", "params": {"min": 2, "max": null}}]}` sebagai `%TEMP%\var_min2.json`, lalu `python scripts\inspect_log.py data\sepsis_cases.xes.gz --filters %TEMP%\var_min2.json --stats`. Cek: "1. Variation · jumlah case per varian 2 – tanpa batas [level case]", "-> 266 case, 2.038 event", "Filter : 266 dari 1.050 case (25,33%)", "Varian: 62".
+- (c) Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --export-xes %TEMP%\sepsis_aktif.xes.gz`. Cek: "Log aktif : 1.050 case, 15.214 event, …, 176.271 byte". Lalu di GUI: Import → **Buka file XES...** → `%TEMP%\sepsis_aktif.xes.gz` → **Gunakan mapping**. Cek: bar "1.050 dari 1.050 case (100,00%) · 15.214 event"; Statistics › Global **Varian 846**. Hapus file itu sesudahnya (jangan di-commit).
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- PM4Py `filter_time_range` *intersecting* memakai batas ketat (`min < b`, `max > a`): case yang hanya menyentuh batas persis lolos di filter kita (inklusif) tetapi tidak di PM4Py. Diuji dan didokumentasikan; di data asli tidak terjadi (hasil identik).
+- Round-trip XES: nilai terjaga; yang berubah hanya kolom integer nullable (`Int64` dengan kosong) yang diimpor kembali sebagai `float64`, dan kosong jadi `NaN` (perilaku impor PM4Py, sama seperti impor file asli). Kolom object campuran (mis. `1`, `"1"`, `True`) ditulis bertipe per nilai.
+- Ekspor XES tidak membawa atribut log asli (mis. `meta_*` Sepsis/BPIC17), hanya `pma:filter_stack` + `pma:source`.
+- Optimasi di luar rencana (sebelum commit `b48d923`): ekspor BPIC17 awalnya 44 s; escape dengan jalur cepat, kolom object satu tipe lewat factorize, dan penyusunan teks per baris → 13,7 s dengan output byte-identik (hash sama).
+- `log_profile` + `LogProfileStore` (rentang default editor) ditunda ke A2b-2 karena hanya dipakai editor GUI.
+- Deskripsi Performance memakai satuan terbesar yang pas ("28 hari", "90 menit"); nilai tak bulat seperti 2.419.201 s ditampilkan dalam detik.
+
+**Langkah berikutnya:** A2b-2 (langkah 5–8): editor GUI keempat filter baru + `log_profile`, **File → Filter stack → Simpan… / Muat…**, **File → Ekspor → Log aktif (XES)…** (default `.xes.gz`, background), header preview Import, README, checklist GUI lengkap, push.
