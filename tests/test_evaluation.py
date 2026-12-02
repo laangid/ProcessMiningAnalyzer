@@ -19,6 +19,7 @@ from analyzer import evaluation as ev
 from analyzer.discovery import EmptyLogError, discover, pm4py_input
 from analyzer.loader import read_xes_raw
 from analyzer.mapping import auto_mapping, normalize
+from analyzer.model_export import export_model, read_run_summary
 from tests import eval_fakes as fakes
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -279,3 +280,61 @@ def test_child_progress_bar_disabled(log, monkeypatch):
     m = run(log, fakes.fit_spec("a", fakes.progress_bar_state, needs_pm4py=True)).metrics["a"]
     assert m.details == {"log_fitness": 1.0, "env_false": 1.0}
     assert os.environ[ev.PROGRESS_ENV] == "False"      # dipasang permanen di induk
+
+
+# ==================================================================== ringkasan run JSON
+METRIC_FIELDS = {"function", "status", "value", "label", "details", "diagnostics", "warnings", "seconds",
+                 "error", "error_kind"}
+
+
+def test_run_summary_evaluation_roundtrip(log, tmp_path):
+    model = discover(log, "alpha")
+    result = ev.run_evaluation(log, model.net, model.im, model.fm)
+    path = str(tmp_path / "run.json")
+    export_model(model, "json", path, evaluation=result)
+    d = read_run_summary(path)["evaluation"]
+    assert d == result.to_dict()
+    assert set(d) == {"started_at", "finished_at", "total_wall_seconds", "settings", "complete",
+                      "stopped_by_user", "metrics"}
+    assert list(d["metrics"]) == list(ev.DISPLAY_ORDER)
+    assert all(set(m) == METRIC_FIELDS and m["status"] in ("ok", "na") for m in d["metrics"].values())
+    assert d["complete"] is True and d["total_wall_seconds"] > 0
+    assert type(d["metrics"]["soundness"]["value"]) is bool
+    export_model(model, "json", path)
+    assert read_run_summary(path)["evaluation"] is None
+
+
+def test_run_summary_partial_evaluation(log, tmp_path):
+    stop = threading.Event()
+    specs = [fakes.spec(k, fakes.sleep_forever if k == "precision" else fakes.value_half) for k in ev.DISPLAY_ORDER]
+    result = run(log, *specs, stop_event=stop,
+                 on_event=lambda kind, key, _r: stop.set() if (kind, key) == ("done", "fitness") else None)
+    path = str(tmp_path / "run.json")
+    export_model(discover(log, "alpha"), "json", path, evaluation=result)
+    d = read_run_summary(path)["evaluation"]
+    assert d["complete"] is False and d["stopped_by_user"] is True
+    na = [m for m in d["metrics"].values() if m["status"] == "na"]
+    assert len(na) == 3 and all(m["value"] is None and m["error_kind"] == "stopped" for m in na)
+
+
+def test_read_run_summary_rejects_incomplete_evaluation(tmp_path):
+    p = tmp_path / "bad.json"
+    p.write_text(json.dumps({"schema": "ProcessMiningAnalyzer.run_summary", "version": 1,
+                             "evaluation": {"metrics": {"fitness": {}}}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="evaluation"):
+        read_run_summary(str(p))
+
+
+# ==================================================================== inspect_log
+def test_inspect_log_evaluate(tmp_path):
+    xes = os.path.join(ROOT, "data", "synthetic_edge_cases.xes")
+    cmd = [sys.executable, os.path.join(ROOT, "scripts", "inspect_log.py"), xes, "--discover", "alpha",
+           "--evaluate", "--timeout", "none", "--render", str(tmp_path)]
+    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True, encoding="utf-8",
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"}).stdout
+    block = out[out.index("Evaluasi      :"):].splitlines()
+    assert block[0].endswith("tanpa batas")
+    assert [line.split(":")[0].strip() for line in block[1:7]] == list(ev.DISPLAY_ORDER) + ["total"]
+    assert "5 berhasil, 0 N/A" in block[6]
+    d = read_run_summary(str(tmp_path / "synthetic_edge_cases_alpha_run.json"))
+    assert d["evaluation"]["settings"]["timeout_seconds_per_metric"] is None

@@ -18,6 +18,7 @@ import platform
 
 import pm4py
 
+from .evaluation import DISPLAY_ORDER
 from . import __version__ as APP_VERSION
 from .petri_render import PNG_DPI, RenderError, graphviz_version, render_dot
 
@@ -111,8 +112,11 @@ def environment_info() -> dict:
     return {"python": platform.python_version(), "pm4py": pm4py.__version__, "graphviz": graphviz_version()}
 
 
-def run_summary(result, environment: dict | None = None) -> dict:
-    """Ringkasan run format ProcessMiningAnalyzer.run_summary v1 (dict siap JSON)."""
+def run_summary(result, environment: dict | None = None, evaluation=None) -> dict:
+    """Ringkasan run format ProcessMiningAnalyzer.run_summary v1 (dict siap JSON).
+
+    `evaluation`: EvaluationResult model ini, atau None (belum dievaluasi -> null).
+    """
     rec = result.record
     env = dict(environment) if environment is not None else environment_info()
     env["pm4py"] = rec.pm4py_version            # versi yang benar-benar dipakai saat discovery
@@ -135,27 +139,33 @@ def run_summary(result, environment: dict | None = None) -> dict:
                   "initial_marking": rec.initial_marking, "final_marking": rec.final_marking,
                   "signature": rec.signature.to_dict()},
         "render": {"status": "ok" if result.svg else "failed", "error": result.render_error},
-        "evaluation": None,
+        "evaluation": None if evaluation is None else evaluation.to_dict(),
     }
 
 
-def run_summary_json(result, environment: dict | None = None) -> str:
-    return json.dumps(run_summary(result, environment), indent=2, ensure_ascii=False)
+def run_summary_json(result, environment: dict | None = None, evaluation=None) -> str:
+    return json.dumps(run_summary(result, environment, evaluation), indent=2, ensure_ascii=False,
+                      allow_nan=False)
 
 
 WRITERS = {"svg": lambda r, p: write_svg(r, p), "png": lambda r, p: write_png(r, p),
            "pnml": lambda r, p: write_pnml(r, p), "json": lambda r, p: write_run_summary(r, p)}
 
 
-def export_model(result, fmt: str, path: str) -> int:
-    """Ekspor model dalam `fmt` (svg/png/pnml/json) ke `path`. Return ukuran byte."""
+def export_model(result, fmt: str, path: str, evaluation=None) -> int:
+    """Ekspor model dalam `fmt` (svg/png/pnml/json) ke `path`. Return ukuran byte.
+
+    `evaluation` hanya dipakai format json.
+    """
     if fmt not in WRITERS:
         raise ValueError(f"Format tidak dikenal: {fmt!r}")
+    if fmt == "json":
+        return write_run_summary(result, path, evaluation=evaluation)
     return WRITERS[fmt](result, path)
 
 
-def write_run_summary(result, path: str, environment: dict | None = None) -> int:
-    data = (run_summary_json(result, environment) + "\n").encode("utf-8")
+def write_run_summary(result, path: str, environment: dict | None = None, evaluation=None) -> int:
+    data = (run_summary_json(result, environment, evaluation) + "\n").encode("utf-8")
     _atomic_bytes(path, data)
     return len(data)
 
@@ -171,4 +181,8 @@ def read_run_summary(path: str) -> dict:
         raise ValueError(f"Bukan file {SCHEMA}.")
     if d.get("version") != SCHEMA_VERSION:
         raise ValueError(f"Versi {SCHEMA} tidak didukung: {d.get('version')!r} (didukung: {SCHEMA_VERSION}).")
+    ev = d.get("evaluation")
+    if ev is not None and not (isinstance(ev, dict) and isinstance(ev.get("metrics"), dict)
+                               and set(DISPLAY_ORDER) <= set(ev["metrics"])):
+        raise ValueError(f"Field evaluation di {SCHEMA} tidak lengkap (5 metrik).")
     return d

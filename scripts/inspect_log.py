@@ -10,6 +10,7 @@ Pemakaian:
                                   [--filters FILE] [--stats] [--export DIR]
                                   [--export-xes FILE]
                                   [--discover {alpha,inductive} ...] [--render DIR]
+                                  [--evaluate [--timeout S]]
 Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
 "--resource none" memaksa resource tidak dipetakan.
 --filters FILE: terapkan filter stack dari file JSON (format analyzer.filters, mis.
@@ -26,6 +27,10 @@ Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
                 di-parse sekali. Cetak catatan run + tanda tangan struktur.
 --render DIR  : (dengan --discover) render DOT -> SVG dan tulis SVG, PNG 150 dpi, PNML, dan
                 ringkasan run JSON ke DIR; cetak waktu dan ukuran.
+--evaluate    : (dengan --discover) soundness + 4 metrik (analyzer.evaluation, proses anak) atas
+                log aktif; cetak 5 baris + total. Bila ada --render, JSON memuat `evaluation`.
+--timeout S   : (dengan --evaluate) batas waktu per fungsi dalam detik, atau "none" (tanpa
+                batas); default 120.
 Jumlah atribut level log dicetak; atribut pma:* (dari ekspor XES aplikasi ini) dicetak isinya.
 """
 
@@ -45,17 +50,30 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import core  # noqa: E402
 from analyzer.discovery import ALGORITHMS, EmptyLogError, discover  # noqa: E402
+from analyzer.evaluation import DEFAULT_TIMEOUT_S, run_evaluation  # noqa: E402
 from analyzer.model_export import MODEL_FORMATS, default_model_filename, export_model  # noqa: E402
 from analyzer.model_export import ModelExportError, environment_info  # noqa: E402
 from analyzer.petri_render import render_model  # noqa: E402
 from analyzer.filters import FilterError, load_stack  # noqa: E402
 from analyzer.export import EMPTY_LOG_MESSAGE, EXPORT_KINDS, default_filename, export_kind  # noqa: E402
-from analyzer.formatting import fmt_days, fmt_int, fmt_pct, fmt_seconds  # noqa: E402
+from analyzer.formatting import fmt_dec, fmt_days, fmt_int, fmt_pct, fmt_seconds  # noqa: E402
 from analyzer.loader import LogValidationError, read_xes_raw  # noqa: E402
 from analyzer.mapping import MappingError, auto_mapping  # noqa: E402
 from analyzer.session import LogSession  # noqa: E402
 from analyzer.stats import Unavailable, ValueStats, compute_log_stats, global_rows, variant_text  # noqa: E402
 from analyzer.xes_export import export_xes  # noqa: E402
+
+
+def _timeout(text: str) -> float | None:
+    if text.lower() == "none":
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError(f"harus detik > 0 atau none, bukan {text!r}")
+    return value
 
 
 def main(argv=None) -> int:
@@ -70,9 +88,16 @@ def main(argv=None) -> int:
     p.add_argument("--discover", action="append", choices=list(ALGORITHMS), metavar="ALG",
                    help="jalankan discovery atas log aktif (alpha / inductive; boleh diulang)")
     p.add_argument("--render", metavar="DIR", help="dengan --discover: tulis SVG, PNG, PNML, JSON ke DIR")
+    p.add_argument("--evaluate", action="store_true", help="dengan --discover: soundness + 4 metrik")
+    p.add_argument("--timeout", type=_timeout, default=argparse.SUPPRESS, metavar="S",
+                   help="batas waktu per fungsi evaluasi (detik atau none; default 120)")
     args = p.parse_args(argv)
     if args.render and not args.discover:
         p.error("--render membutuhkan --discover")
+    if args.evaluate and not args.discover:
+        p.error("--evaluate membutuhkan --discover")
+    if hasattr(args, "timeout") and not args.evaluate:
+        p.error("--timeout membutuhkan --evaluate")
 
     stack = None
     if args.filters:
@@ -156,7 +181,8 @@ def main(argv=None) -> int:
                 print("  PERINGATAN:", w)
 
     for algorithm in args.discover or ():
-        if run_discovery(session, raw.filename, algorithm, args.render) != 0:
+        if run_discovery(session, raw.filename, algorithm, args.render, evaluate=args.evaluate,
+                         timeout_s=getattr(args, "timeout", DEFAULT_TIMEOUT_S)) != 0:
             return 1
 
     if not (args.stats or args.export):
@@ -181,7 +207,23 @@ def main(argv=None) -> int:
     return 0
 
 
-def run_discovery(session: LogSession, source: str, algorithm: str, render_dir: str | None) -> int:
+def print_evaluation(evaluation) -> None:
+    limit = "tanpa batas" if evaluation.timeout_s is None else f"{evaluation.timeout_s:g} detik per fungsi"
+    print(f"Evaluasi      : batas waktu {limit}")
+    for m in evaluation.ordered():
+        if m.status == "ok":
+            result = m.label or fmt_dec(m.value, 4)
+        else:
+            result = f"N/A - {m.error}"
+        seconds = "-" if m.seconds is None else fmt_seconds(m.seconds, 2)
+        print(f"  {m.key:<14}: {result}  [{seconds}]")
+    n_ok = sum(m.status == "ok" for m in evaluation.metrics.values())
+    print(f"  {'total':<14}: {n_ok} berhasil, {len(evaluation.metrics) - n_ok} N/A, "
+          f"{fmt_seconds(evaluation.total_wall_seconds, 1)} (termasuk start proses)")
+
+
+def run_discovery(session: LogSession, source: str, algorithm: str, render_dir: str | None, *,
+                  evaluate: bool = False, timeout_s: float | None = DEFAULT_TIMEOUT_S) -> int:
     """Discovery + (opsional) render & ekspor model, lewat modul yang sama dengan GUI."""
     print()
     print(f"== Discovery: {ALGORITHMS[algorithm].label} ==")
@@ -208,6 +250,11 @@ def run_discovery(session: LogSession, source: str, algorithm: str, render_dir: 
     print(f"Waktu         : persiapan {fmt_seconds(rec.preparation_s, 3)}, discovery "
           f"{fmt_seconds(rec.discovery_s, 3)}, render {render_txt}")
     print(f"Tanda tangan  : {rec.signature.text()}")
+    evaluation = None
+    if evaluate:
+        sys.stdout.flush()
+        evaluation = run_evaluation(session.active, res.net, res.im, res.fm, timeout_s=timeout_s)
+        print_evaluation(evaluation)
     if not render_dir:
         return 0
     if res.render_error:
@@ -219,7 +266,7 @@ def run_discovery(session: LogSession, source: str, algorithm: str, render_dir: 
         path = os.path.join(render_dir, default_model_filename(source, algorithm, fmt))
         t0 = time.perf_counter()
         try:
-            size = export_model(res, fmt, path)
+            size = export_model(res, fmt, path, evaluation=evaluation)
         except ModelExportError as exc:
             print(f"  {fmt.upper():<5}: GAGAL - {exc}")
             continue
