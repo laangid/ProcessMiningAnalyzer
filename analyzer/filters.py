@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 
 from .formatting import fmt_int, fmt_value
-from .loader import CASE_COL, TIME_COL
+from .loader import ACT_COL, CASE_COL, TIME_COL
 from .mapping import empty_mask, user_columns
 
 SCHEMA = "ProcessMiningAnalyzer.filter_stack"
@@ -558,3 +558,190 @@ class EndpointsFilter(LogFilter):
         _check_keys(params, {"column", "start", "end"}, where=where)
         return cls(mode=mode, column=params["column"], start=_side_param(params["start"], f"{where} start"),
                    end=_side_param(params["end"], f"{where} end"))
+
+
+# ================================================================ Follower
+RELATIONS = {"same": "sama", "different": "beda"}
+
+
+def _first_per_group(keys: np.ndarray, pos: np.ndarray):
+    """(kunci unik, posisi pertama per kunci). `pos` harus naik (urutan baris)."""
+    uniq, idx = np.unique(keys, return_index=True)
+    return uniq, pos[idx]
+
+
+def follower_case_hits(codes: np.ndarray, n_cases: int, is_a: np.ndarray, is_b: np.ndarray, directly: bool,
+                       vcodes: np.ndarray | None = None, relation: str | None = None) -> np.ndarray:
+    """Mask per kode case: ada pasangan event A di posisi i dan B di posisi j yang cocok.
+
+    eventually: i < j di case yang sama; directly: j = i + 1 di case yang sama.
+    Syarat atribut (vcodes = kode nilai, -1 = kosong; baris kosong harus SUDAH dikeluarkan
+    dari is_a/is_b): same -> nilai i == nilai j; different -> nilai i != nilai j.
+    Semua langkah tervektorisasi (tanpa enumerasi pasangan); O(n log n).
+    """
+    n = len(codes)
+    hit = np.zeros(n_cases, dtype=bool)
+    if n == 0 or not is_a.any() or not is_b.any():
+        return hit
+    pos = np.arange(n, dtype=np.int64)
+    if directly:
+        pair = is_a[:-1] & is_b[1:] & (codes[:-1] == codes[1:])
+        if relation is not None:
+            eq = vcodes[:-1] == vcodes[1:]
+            pair &= eq if relation == "same" else ~eq
+        hit[codes[:-1][pair]] = True
+        return hit
+
+    pa, pb = pos[is_a], pos[is_b]
+    ca, cb = codes[is_a], codes[is_b]
+    big = np.int64(n)
+    if relation is None:
+        # A pertama per case; B mana pun sesudahnya
+        first = np.full(n_cases, big)
+        u, p = _first_per_group(ca, pa)
+        first[u] = p
+        hit[cb[pb > first[cb]]] = True
+        return hit
+
+    va, vb = vcodes[is_a].astype(np.int64), vcodes[is_b].astype(np.int64)
+    if relation == "same":
+        # A pertama per (case, nilai); B dengan (case, nilai) sama sesudahnya
+        nv = np.int64(max(int(vcodes.max()) + 1, 1))
+        ka, kb = ca.astype(np.int64) * nv + va, cb.astype(np.int64) * nv + vb
+        u, p = _first_per_group(ka, pa)
+        loc = np.searchsorted(u, kb)
+        found = loc < len(u)
+        found[found] = u[loc[found]] == kb[found]
+        ok = np.zeros(len(kb), dtype=bool)
+        ok[found] = pb[found] > p[loc[found]]
+        hit[cb[ok]] = True
+        return hit
+
+    # different: per case cukup dua A paling awal yang nilainya berbeda.
+    #   p1 = posisi A pertama (nilai u1); p2 = posisi A pertama dengan nilai != u1.
+    #   B di j bernilai w lolos bila (p1 < j dan w != u1) atau p2 < j.
+    p1 = np.full(n_cases, big)
+    u1 = np.full(n_cases, -2, dtype=np.int64)
+    u, idx = np.unique(ca, return_index=True)
+    p1[u], u1[u] = pa[idx], va[idx]
+    other = va != u1[ca]
+    p2 = np.full(n_cases, big)
+    if other.any():
+        u, p = _first_per_group(ca[other], pa[other])
+        p2[u] = p
+    ok = ((p1[cb] < pb) & (vb != u1[cb])) | (p2[cb] < pb)
+    hit[cb[ok]] = True
+    return hit
+
+
+@register
+@dataclass(frozen=True)
+class FollowerFilter(LogFilter):
+    """Follower [level case] atas aktivitas: referensi (A) diikuti follower (B).
+
+    eventually       : ada event A di posisi i dan event B di posisi j > i.
+    directly         : j = i + 1 (urutan log input filter ini, mis. sesudah keep selected).
+    never_eventually / never_directly: negasi mode biasa dengan syarat atribut yang sama.
+    A dan B boleh sama (dua event berbeda, i < j).
+    Syarat atribut opsional (condition_column + relation same/different) pada pasangan
+    (i, j); pasangan yang salah satu nilainya kosong diabaikan (tidak sama, tidak beda).
+    Case utuh dipertahankan/dibuang.
+    Implementasi pandas/NumPy (follower_case_hits). PM4Py filter_eventually_follows_relation /
+    filter_directly_follows_relation identik untuk mode tanpa syarat tetapi 3-6x lebih lambat di
+    BPIC17 dan tidak mendukung syarat sama/beda, jadi hanya dipakai sebagai pembanding di test.
+    """
+    TYPE: ClassVar[str] = "follower"
+    TITLE: ClassVar[str] = "Follower"
+    MODES: ClassVar[dict] = {"eventually": "eventually follows", "directly": "directly follows",
+                             "never_eventually": "never eventually follows",
+                             "never_directly": "never directly follows"}
+
+    reference: tuple = ()
+    follower: tuple = ()
+    condition_column: str | None = None
+    relation: str | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "reference", clean_values(self.reference))
+        object.__setattr__(self, "follower", clean_values(self.follower))
+
+    @property
+    def never(self) -> bool:
+        return self.mode.startswith("never_")
+
+    @property
+    def directly(self) -> bool:
+        return self.mode.endswith("directly")
+
+    def describe(self) -> str:
+        cond = f"; {self.condition_column} {RELATIONS.get(self.relation, self.relation)}" if self.condition_column else ""
+        return f"Follower {self.mode_label} · {values_text(self.reference)} → {values_text(self.follower)}{cond}"
+
+    def problems(self, df):
+        out = super().problems(df)
+        if not self.reference:
+            out.append("Belum ada aktivitas referensi terpilih.")
+        if not self.follower:
+            out.append("Belum ada aktivitas follower terpilih.")
+        if self.condition_column is not None or self.relation is not None:
+            out += column_problem(df, self.condition_column, "Kolom syarat atribut")
+            if self.condition_column == CASE_COL:
+                out.append("Kolom syarat atribut tidak boleh case ID (selalu sama dalam satu case).")
+            if self.relation not in RELATIONS:
+                out.append("Syarat atribut harus 'sama' atau 'beda'.")
+        return out
+
+    def notes(self, df):
+        out = []
+        for name, vals in (("referensi", self.reference), ("follower", self.follower)):
+            miss = missing_values(df[ACT_COL], vals)
+            if miss:
+                out.append(f"Aktivitas {name} tidak ada di log input filter ini: {values_text(miss, 10)}.")
+        return out
+
+    def case_hits(self, df) -> tuple:
+        """(kode case per baris, mask per kode case yang punya pasangan cocok; sebelum negasi)."""
+        codes = case_codes(df)
+        n_cases = int(codes.max()) + 1 if len(codes) else 0
+        is_a = value_mask(df[ACT_COL], self.reference)
+        is_b = value_mask(df[ACT_COL], self.follower)
+        vcodes = None
+        if self.condition_column:
+            s = df[self.condition_column]
+            emp = empty_mask(s).to_numpy(dtype=bool)
+            vcodes, _ = pd.factorize(s, use_na_sentinel=True)
+            vcodes = np.where(emp, -1, vcodes)
+            is_a &= ~emp
+            is_b &= ~emp
+        hit = follower_case_hits(codes, n_cases, is_a, is_b, self.directly, vcodes,
+                                 self.relation if self.condition_column else None)
+        return codes, hit
+
+    def apply(self, df):
+        if not len(df):
+            return df
+        codes, hit = self.case_hits(df)
+        return df[rows_of_cases(codes, ~hit if self.never else hit)]
+
+    def params(self):
+        cond = None
+        if self.condition_column is not None:
+            cond = {"column": self.condition_column, "relation": self.relation}
+        return {"reference": [encode_value(v) for v in self.reference],
+                "follower": [encode_value(v) for v in self.follower], "condition": cond}
+
+    @classmethod
+    def from_params(cls, mode, params):
+        where = cls.TITLE
+        _check_keys(params, {"reference", "follower", "condition"}, where=where)
+        cond = params["condition"]
+        col = rel = None
+        if cond is not None:
+            if not isinstance(cond, dict) or set(cond) != {"column", "relation"}:
+                raise FilterError(f"{where}: 'condition' harus null atau {{\"column\": ..., \"relation\": ...}}.")
+            col, rel = cond["column"], cond["relation"]
+            if rel not in RELATIONS:
+                raise FilterError(f"{where}: relation harus 'same' atau 'different'.")
+        return cls(mode=mode, reference=_decode_list(params["reference"], f"{where} reference"),
+                   follower=_decode_list(params["follower"], f"{where} follower"),
+                   condition_column=col, relation=rel)
