@@ -131,3 +131,48 @@ Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
 - Belum ada Apply di background: `commit_filters` sudah siap; perilaku Apply vs Import diputuskan di brief A2a-2.
 
 **Langkah berikutnya:** A2a-2 (bar filter + Apply background + 0 case di view, dialog Filter…, README resep, checklist GUI lengkap).
+
+## Sesi A2a-2 — 2026-12-02
+**Scope:** langkah 7–9 brief A2a: Apply filter stack di background + bar filter + 0 case, `ValuePicker`, dialog **Filter…** (Attribute / Endpoints / Follower), README resep + tabel Tahap 1 vs filter generik + struktur folder.
+
+**Perubahan:**
+- `9b74410` `CLAUDE.md` versi pemilik repo (memuat §5.6 dan "Selama Apply berjalan").
+- `344a002` `gui/session.py`: `apply_filters(stack)` (validasi `stack_problems` → `apply_stack` di worker → `commit_filters(..., base_revision)`; hasil basi dibuang), `busy_kind` (`import`/`mapping`/`export`/`apply`), sinyal `filters_applied` / `filters_failed(stack, pesan)`. Selama sibuk nonaktif: **Buka file XES...** (tombol + menu File), **Gunakan mapping** + dropdown mapping, **File → Ekspor**, **Ekspor CSV ▾**, **Filter…**. Bar filter satu baris (dipotong "…", daftar bernomor lengkap di tooltip, "ⓘ n catatan" dari `StackResult`). 0 case: pesan di Statistics/Cases (+ catatan filter); `export_kind` menolak log 0 case (`EmptyLogError`, tanpa file; `inspect_log.py --export` mencetak pesan).
+- `bed9bef` `gui/value_picker.py`: `ValueCatalog` (semua nilai unik log ternormalisasi; cari teks biasa, tidak peka huruf besar/kecil; tampil maks 10.000), `ValueCatalogStore` (background, cache per log ternormalisasi, bukan per revision), `ValuePickerModel` (pilihan = himpunan nilai berkunci (tipe, nilai)), widget **Cari…** / **Pilih semua** / **Kosongkan** / **Balik pilihan**.
+- `a01f4e0` `gui/filter_dialog.py`: dialog bekerja di salinan stack; editor membangun objek filter baru di setiap perubahan; validasi hanya `problems()`/`notes()`. Dibuka non-blocking (`open()`). **Apply gagal → dialog dibuka lagi berisi stack yang gagal + pesan merah** (log aktif tetap). Stack tidak berubah → Apply hanya menutup dialog.
+- `79c9d84` README bagian 3b (resep per soal + tabel Tahap 1 vs sekarang) + struktur folder.
+- `a8467ab` (temuan saat verifikasi BPIC17, di luar rencana): `analyzer/stats._natural_order` mengurutkan teks murni lewat array unicode NumPy (urutan identik, sort tanpa memegang GIL), dan pencarian kolom besar ASCII lewat `np.strings`. Sebelumnya, membuka pemilih `EventID` membuat GUI tersendat **2,5 s** (argsort array object memegang GIL) dan pencarian pertama 1,1 s. Ikut mempercepat Statistics › Attribute. `filters.py` tidak diubah.
+
+**Hasil test:** `python -m pytest -v` → **297 passed**, 0 failed (249 lama + 48 baru: `test_gui_apply.py`, `test_value_picker.py`, `test_filter_dialog.py`, tambahan di `test_stats.py`/`test_gui_smoke.py`). Stack hasil dialog == resep `docs/resep` 11_7_C/11_7_E/11_15/11_18.
+
+**Hasil di data asli:**
+- **Tahap 1 vs filter generik (BPIC17):** CLI tag `tahap1-final` (`86dbe9c`) dijalankan 2 Des 2026 dari git worktree sementara di `%TEMP%` (`python main.py --cli "<abs>/BPI Challenge 2017.xes.gz" --out <scratch>`, exit 0, tanpa perubahan di worktree; lalu `git worktree remove` + `prune`, `git worktree list` hanya repo utama). Ketujuh resep menghasilkan **himpunan case ID identik** dengan `exercise_*_daftar_case.csv` lama: 31.509 / 21,90 h; 17.228 / 18,13; 3.720 / 16,88; 4.436 / 23,51; 13 (28,16 h); 3 (36,94 h); 902 (2,86%, 21,40 h).
+- **GUI offscreen BPIC17** (MainWindow; jeda event loop maks dalam kurung): parse 89 s (0,94 s, dari PM4Py, sudah ada sejak A1a); pemilih `EventID` pertama **7,3 s** "Memuat nilai…" (0,54 s), kedua **0,14 s** (cache); case ID 0,7 s / 0,13 s; cari di `EventID` 0,07 s. Apply lewat dialog/controller: 11.7 E 1,0 s, 11.15 1,4 s, 11.18 2,0 s, 11.22 1,1 s (≤ 0,46 s); selama Apply keenam widget di atas nonaktif, sesudahnya aktif lagi.
+- **Sepsis**: keep selected `Diagnose` = (kosong) → 1.050 case · 14.417 event; `C` saja → 147 case · 147 event; `org:group` punya nilai `?` (294 event). Resource = `org:group`: Follower eventually `ER Registration` → `ER Triage` dengan syarat **beda** → 1.044 case (99,43%); **sama** → 0 case.
+
+**Checklist uji manual GUI** (`python main.py`):
+1. Lakukan: Import → **Buka file XES...** → `data/synthetic_edge_cases.xes` → **Gunakan mapping**. Cek: bar "Filter: belum ada" dan "11 dari 11 case (100,00%) · 44 event"; **Filter…** aktif.
+2. Lakukan: **Filter…** → **Tambah ▾** → **Attribute**. Cek: item kiri diawali "⚠ 1. Attribute keep selected · concept:name:" dan diakhiri "[level event]"; teks merah "Belum bisa Apply: Filter 1 (Attribute): Belum ada nilai terpilih."; **Apply** nonaktif.
+3. Lakukan: **Mode:** *Mandatory [level case]*, centang `O_Accepted` → **Apply**. Cek: status bar "Menerapkan filter (1 filter) ..." lalu "Filter diterapkan: …"; bar "Filter (1): 1) Attribute mandatory · concept:name: O_Accepted [level case]" dan "5 dari 11 case (45,45%) · 17 event"; Statistics › Global **Durasi case: rata-rata 7,60 hari**.
+4. Lakukan: **Filter…** → filter 1: hapus centang `O_Accepted`, centang `O_Refused` → **Tambah ▾ → Endpoints** → **End (event terakhir)**: hapus centang **Semua nilai**, centang `O_Cancelled` → **Apply**. Cek: 2 filter, "1 dari 11 case (9,09%) · 3 event". Lalu **Filter…** → pilih Endpoints → **Naik** → **Apply**. Cek: urutan di bar berubah (Endpoints jadi nomor 1), tetap 1 case.
+5. Lakukan: **Filter…** → **Tambah ▾ → Attribute** → centang sembarang nilai → **Batal**. Cek: bar dan angka tidak berubah (2 filter, 1 case).
+6. Lakukan: **Filter…** → pilih satu filter → **Hapus** → **Apply**; lalu **Filter…** → **Reset semua** → **Apply**. Cek: 1 filter, lalu "Filter: belum ada" dan 11 case.
+7. Lakukan: **Tambah ▾ → Attribute**, **Kolom:** `lifecycle:transition`, *Keep selected [level event]*, centang `complete` → **Apply**. Cek: label **[level event]** di daftar dialog dan bar (bandingkan *Mandatory* = **[level case]** di langkah 3); "11 dari 11 case (100,00%) · 35 event".
+8. Lakukan (0 case): **Reset semua** → dua Attribute `concept:name` = `O_Accepted`, satu *Mandatory*, satu *Forbidden* → **Apply**. Cek: bar "0 dari 11 case (0,00%) · 0 event" + "ⓘ 1 catatan"; Statistics dan Cases: "Tidak ada case yang lolos filter. Ubah filter lewat tombol Filter…" + "Filter 2: Tidak ada case yang lolos filter ini."; **Ekspor CSV ▾ → Daftar case...** dan **File → Ekspor → Log aktif (CSV)...**: pesan "Log aktif berisi 0 case … File tidak ditulis …" tanpa dialog simpan; tidak crash.
+9. Lakukan: **Tambah ▾ → Follower**, isi Referensi (A) saja. Cek: **Apply** nonaktif, "Belum ada aktivitas follower terpilih."
+10. Lakukan (Sepsis): buka `data/sepsis_cases.xes.gz` → **Gunakan mapping** → **Filter…** → Attribute, **Kolom:** `Diagnose`, *Keep selected*, centang **(kosong)** → **Apply**. Cek: "1.050 dari 1.050 case (100,00%) · 14.417 event". Ganti ke `C` saja → "147 dari 1.050 case (14,00%) · 147 event".
+11. Lakukan: Attribute **Kolom:** `org:group` → ketik `?` di **Cari…**, lalu `(` dan `+`. Cek: tidak ada error; `?` menampilkan baris `?` (294 event).
+12. Lakukan: Import → **Resource** = `org:group` → **Gunakan mapping**. Cek: bar kembali "Filter: belum ada" (stack ter-reset). **Filter…** → Follower *eventually follows*, Referensi `ER Registration`, Follower `ER Triage`, centang **Syarat atribut**, **Kolom:** `org:resource`, **Beda** → **Apply**. Cek: "1.044 dari 1.050 case (99,43%)". Ganti ke **Sama** → 0 case + pesan informatif.
+13. Lakukan (BPIC17): buka BPIC17 → **Gunakan mapping** → **Filter…** → Endpoints, End `O_Cancelled` (Start **Semua nilai**) → **Apply**. Cek: "4.436 dari 31.509 case (14,08%)"; **Durasi case: rata-rata 23,51 hari**. Selama Apply (±1 s): window bisa digeser; **Buka file XES...**, **Gunakan mapping**, menu ekspor, **Ekspor CSV ▾**, **Filter…** nonaktif, lalu aktif lagi.
+14. Lakukan: **Reset semua** → Attribute *Keep selected* `lifecycle:transition` = `complete` → Follower *eventually follows* `W_Assess potential fraud` → `W_Assess potential fraud` → **Apply**. Cek: **13** case. Lalu **Filter…** → pilih Follower → centang **Syarat atribut**, `org:resource`, **Sama** → **Apply**. Cek: **3** case.
+15. Lakukan: **Filter…** → Attribute → **Kolom:** `EventID`. Cek: "Memuat nilai…" lalu tabel muncul tanpa freeze (catat waktunya; offscreen ±7 s); label "Menampilkan 10.000 nilai teratas dari 1.202.267 …". Ganti kolom lalu kembali ke `EventID`: tabel langsung muncul (cache). Ketik sebagian sebuah EventID di **Cari…**, centang hasilnya, *Keep selected* → **Apply**. Cek: "1 dari 31.509 case (0,00%) · 1 event". Ulangi singkat dengan **Kolom:** `case:concept:name` (±1 s).
+16. Lakukan: buat 5+ filter (mis. lima Attribute *Forbidden* `concept:name` dengan nilai berbeda) → **Apply**. Cek: bar tetap satu baris, dipotong "…"; tooltip berisi daftar bernomor lengkap.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Perbaikan performa di `analyzer/stats.py` (`a8467ab`) di luar rencana awal; urutan hasil identik (diuji terhadap jalur lama). Commit langkah jadi 7 (6 langkah + 1 perbaikan).
+- Potongan nilai di bar memakai `values_text` yang sudah ada: "a, b, c (+3 nilai)" (bukan "… (+n)"), supaya `filters.py` tetap utuh.
+- Catatan (`notes`) di dialog dihitung atas log ternormalisasi; catatan per langkah yang akurat muncul setelah Apply (ⓘ di bar).
+- Endpoints baru default Start/End = **Semua nilai** (valid, dengan catatan "tidak membuang case").
+- Parse BPIC17 tetap membuat event loop tersendat ±1 s sesekali (PM4Py, sudah ada sejak A1a).
+
+**Langkah berikutnya:** A2b (Timeframe, Variation, Performance, Case subset; output XES deterministik; header preview Import).
