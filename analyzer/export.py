@@ -35,6 +35,14 @@ EXPORT_KINDS = {
 }
 
 
+EMPTY_LOG_MESSAGE = ("Log aktif berisi 0 case (tidak ada case yang lolos filter), jadi tidak ada yang "
+                     "diekspor. File tidak ditulis. Ubah filter lalu coba lagi.")
+
+
+class EmptyLogError(ValueError):
+    """Log aktif 0 case: ekspor ditolak, tidak ada file yang ditulis (CLAUDE.md §6)."""
+
+
 @dataclass
 class ExportResult:
     kind: str
@@ -108,7 +116,9 @@ def export_active_log(df: pd.DataFrame, path: str, progress=None, chunk_rows: in
 
 
 def export_kind(kind: str, path: str, df: pd.DataFrame, stats: LogStats | None, progress=None) -> ExportResult:
-    """Satu pintu untuk GUI dan scripts/inspect_log.py."""
+    """Satu pintu untuk GUI dan scripts/inspect_log.py. Log aktif 0 case -> EmptyLogError (tanpa file)."""
+    if not len(df):
+        raise EmptyLogError(EMPTY_LOG_MESSAGE)
     if kind == "log":
         return export_active_log(df, path, progress)
     if stats is None:

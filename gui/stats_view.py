@@ -16,7 +16,7 @@ from analyzer.mapping import user_columns
 from analyzer.stats import MAX_ATTRIBUTE_VALUES, Unavailable, ValueStats, global_rows
 
 from .placeholder import NO_LOG_TEXT
-from .stats_controller import StatsController
+from .stats_controller import StatsController, zero_case_text
 from .table_model import FrameTableModel, fit_columns, make_table_view, reset_sort
 
 SECTIONS = ["Global", "Activity", "Resource", "Attribute"]
@@ -169,6 +169,9 @@ class StatsView(QWidget):
                 self._show_message("Statistik gagal dihitung:\n" + sc.last_error.splitlines()[0])
             else:
                 self._show_message(COMPUTING)
+            return
+        if st.glob.n_cases == 0:
+            self._show_message(zero_case_text(sc.session))
             return
         self._fill(st)
         self.outer.setCurrentIndex(1)

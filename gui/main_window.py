@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QFileDialog, QLabel, QMainWindow, QMessageBox, QP
                                QVBoxLayout, QWidget)
 
 import analyzer
-from analyzer.export import EXPORT_KINDS, default_filename, export_kind
+from analyzer.export import EMPTY_LOG_MESSAGE, EXPORT_KINDS, default_filename, export_kind
 from analyzer.formatting import fmt_int, fmt_seconds
 from analyzer.stats import compute_log_stats
 
@@ -84,6 +84,7 @@ class MainWindow(QMainWindow):
         self._timer.timeout.connect(self._tick)
         self.controller.busy_changed.connect(self._on_busy)
         self.controller.progress.connect(lambda m: self.statusBar().showMessage(m))
+        self.controller.filters_failed.connect(self._on_filters_failed)
 
         self._build_menu()
 
@@ -107,6 +108,7 @@ class MainWindow(QMainWindow):
         a.setShortcut("Ctrl+O")
         a.triggered.connect(self.open_file)
         m.addAction(a)
+        self.open_action = a
         em = m.addMenu("Ekspor")
         self.export_actions = []
         for kind, (_suffix, label) in EXPORT_KINDS.items():
@@ -132,9 +134,12 @@ class MainWindow(QMainWindow):
 
     # ================================================================ ekspor CSV
     def _update_export_actions(self):
-        ok = self.controller.session.has_log and not self.controller.busy
+        """Ekspor & Buka file nonaktif selama proses berat (impor, mapping, ekspor, Apply filter)."""
+        busy = self.controller.busy
+        ok = self.controller.session.has_log and not busy
         for a in self.export_actions:
             a.setEnabled(ok)
+        self.open_action.setEnabled(not busy)
 
     def export_csv(self, kind: str):
         """Ekspor daftar case / daftar varian / log aktif (format mesin, lihat analyzer/export.py)."""
@@ -145,6 +150,9 @@ class MainWindow(QMainWindow):
             return
         if c.busy:
             QMessageBox.information(self, "Ekspor CSV", "Masih ada proses yang berjalan. Tunggu sampai selesai.")
+            return
+        if not len(s.active):
+            QMessageBox.information(self, "Ekspor CSV", EMPTY_LOG_MESSAGE)
             return
         label = EXPORT_KINDS[kind][1]
         start_dir = self._export_dir or os.path.dirname(s.raw.path)
@@ -186,6 +194,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Ekspor gagal", m)
 
         c.run_job(f"Ekspor {label.lower()} ke {path} ...", job, done, error)
+
+    # ================================================================ filter
+    def _on_filters_failed(self, _filters, msg: str):
+        QMessageBox.warning(self, "Filter gagal diterapkan", msg + "\n\nLog aktif tidak berubah.")
 
     def show_about(self):
         import pm4py

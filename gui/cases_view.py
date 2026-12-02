@@ -21,7 +21,7 @@ from analyzer.loader import ACT_COL, RES_COL, TIME_COL
 from analyzer.stats import case_attributes, event_columns
 
 from .placeholder import NO_LOG_TEXT
-from .stats_controller import StatsController
+from .stats_controller import StatsController, zero_case_text
 from .table_model import FrameTableModel, fit_columns, make_table_view, reset_sort
 
 COMPUTING = "Menghitung…"
@@ -151,6 +151,7 @@ class CasesView(QWidget):
         stats.pending.connect(lambda _rev: self.refresh())
         stats.ready.connect(lambda _rev: self.refresh())
         stats.failed.connect(lambda _rev, _msg: self.refresh())
+        stats.controller.busy_changed.connect(lambda *_: self._update_export_enabled())
         self.refresh()
 
     # ================================================================ status log
@@ -162,10 +163,16 @@ class CasesView(QWidget):
         elif sc.stats is None:
             self._message("Statistik gagal dihitung:\n" + sc.last_error.splitlines()[0] if sc.last_error
                           else COMPUTING)
+        elif sc.stats.glob.n_cases == 0:
+            self._message(zero_case_text(sc.session))
         else:
             self._fill(sc.stats)
             self.outer.setCurrentIndex(1)
-        self.btn_export.setEnabled(sc.stats is not None)
+        self._update_export_enabled()
+
+    def _update_export_enabled(self) -> None:
+        # 0 case: tombol tetap aktif; MainWindow.export_csv menampilkan pesan tanpa menulis file.
+        self.btn_export.setEnabled(self.sc.stats is not None and not self.sc.controller.busy)
 
     def _message(self, text: str) -> None:
         self.msg.setText(text)

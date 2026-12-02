@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import core  # noqa: E402
 from analyzer.filters import FilterError, load_stack  # noqa: E402
-from analyzer.export import EXPORT_KINDS, default_filename, export_kind  # noqa: E402
+from analyzer.export import EMPTY_LOG_MESSAGE, EXPORT_KINDS, default_filename, export_kind  # noqa: E402
 from analyzer.formatting import fmt_days, fmt_int, fmt_pct, fmt_seconds  # noqa: E402
 from analyzer.loader import LogValidationError, read_xes_raw  # noqa: E402
 from analyzer.mapping import MappingError, auto_mapping  # noqa: E402
@@ -121,9 +121,12 @@ def main(argv=None) -> int:
     if args.stats:
         print_stats(stats)
     if args.export:
-        os.makedirs(args.export, exist_ok=True)
         print()
         print("== Ekspor CSV ==")
+        if not len(session.active):
+            print(EMPTY_LOG_MESSAGE)
+            return 0
+        os.makedirs(args.export, exist_ok=True)
         for kind in EXPORT_KINDS:
             path = os.path.join(args.export, default_filename(raw.filename, kind))
             res = export_kind(kind, path, session.active, stats)

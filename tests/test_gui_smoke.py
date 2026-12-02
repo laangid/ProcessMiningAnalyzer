@@ -64,12 +64,12 @@ def test_main_window_with_synthetic_log(app, tmp_path):
         w.tabs.setCurrentIndex(i)
         app.processEvents()
 
-    # filter stack (sinkron di sesi ini; Apply di background menyusul di A2a-2)
+    # filter stack sinkron (Apply di background diuji di test_gui_apply.py)
     c.session.set_filters(load_stack(os.path.join(ROOT, "docs", "resep", "11_7_E.json")))
     c.active_log_changed.emit()
     assert wait_for(app, lambda: w.stats.stats is not None and w.stats.stats.glob.n_cases == 3)
     assert "3 dari 11 case" in w.filter_bar.lbl_status.text()
-    assert "[level case]" in w.filter_bar.lbl_filters.text()
+    assert "[level case]" in w.filter_bar.lbl_filters.full_text()
 
     # ekspor memakai fungsi yang sama dengan menu File → Ekspor
     from analyzer.export import export_kind

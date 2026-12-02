@@ -26,6 +26,22 @@ from analyzer.stats import LogStats, RevisionCache, attribute_stats, compute_log
 from . import worker
 from .session import SessionController
 
+ZERO_CASE_TEXT = "Tidak ada case yang lolos filter. Ubah filter lewat tombol Filter…"
+
+
+def apply_notes(session) -> list:
+    """Catatan per langkah dari penerapan filter stack terakhir ("Filter i: ...")."""
+    res = session.last_apply
+    if res is None:
+        return []
+    return [f"Filter {st.index}: {n}" for st in res.steps for n in st.notes]
+
+
+def zero_case_text(session) -> str:
+    """Pesan informatif untuk log aktif 0 case, beserta catatan filter yang menjelaskan sebabnya."""
+    notes = apply_notes(session)
+    return ZERO_CASE_TEXT + ("\n\nCatatan filter:\n" + "\n".join(notes) if notes else "")
+
 
 class StatsController(QObject):
     pending = Signal(int)
