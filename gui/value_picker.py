@@ -329,6 +329,8 @@ class ValuePicker(QWidget):
         self._timer.timeout.connect(lambda: self.search_now(self.search.text()))
         self.search.textChanged.connect(lambda _t: self._timer.start())
         top.addWidget(self.search, 1)
+        lay.addLayout(top)
+        buttons = QHBoxLayout()
         self.btn_all = QPushButton("Pilih semua")
         self.btn_none = QPushButton("Kosongkan")
         self.btn_invert = QPushButton("Balik pilihan")
@@ -336,8 +338,9 @@ class ValuePicker(QWidget):
                        (self.btn_none, "Hapus pilihan pada baris yang sedang tampil."),
                        (self.btn_invert, "Balik pilihan pada baris yang sedang tampil.")):
             b.setToolTip(tip)
-            top.addWidget(b)
-        lay.addLayout(top)
+            buttons.addWidget(b)
+        buttons.addStretch(1)
+        lay.addLayout(buttons)
 
         self.model = ValuePickerModel(self)
         self.view = make_table_view(self.model, sortable=False)
@@ -444,7 +447,7 @@ class ValuePicker(QWidget):
         self.pages.setCurrentWidget(self.view)
         for w in (self.search, self.btn_all, self.btn_none, self.btn_invert):
             w.setEnabled(True)
-        fit_columns(self.view, 320)
+        fit_columns(self.view, 240)
         self.view.setColumnWidth(0, 28)
         self._update_info()
 

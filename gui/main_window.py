@@ -15,7 +15,7 @@ import sys
 import time
 
 import pandas as pd
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QFileDialog, QLabel, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QTabBar,
                                QVBoxLayout, QWidget)
@@ -27,11 +27,13 @@ from analyzer.stats import compute_log_stats
 
 from .cases_view import CasesView
 from .filter_bar import FilterBar
+from .filter_dialog import FilterDialog
 from .import_view import ImportView
 from .placeholder import PlaceholderPage
 from .session import SessionController
 from .stats_controller import StatsController
 from .stats_view import StatsView
+from .value_picker import ValueCatalogStore
 
 APP_NAME = "ProcessMiningAnalyzer"
 NEXT_SESSION = "Bagian ini dikerjakan di sesi berikutnya."
@@ -46,6 +48,8 @@ class MainWindow(QMainWindow):
         self.controller = SessionController(self)
         self._export_dir = ""
         self.stats = StatsController(self.controller, self)
+        self.value_store = ValueCatalogStore(self.controller.session, self)   # nilai untuk dialog Filter…
+        self.filter_dialog: FilterDialog | None = None
 
         # ---- tab bar + bar filter + halaman
         self.tabs = QTabBar()
@@ -54,6 +58,7 @@ class MainWindow(QMainWindow):
         for name in TABS:
             self.tabs.addTab(name)
         self.filter_bar = FilterBar(self.controller)
+        self.filter_bar.filter_requested.connect(self.open_filter_dialog)
         self.stack = QStackedWidget()
         self.pages = {}
         for name in TABS:
@@ -196,8 +201,39 @@ class MainWindow(QMainWindow):
         c.run_job(f"Ekspor {label.lower()} ke {path} ...", job, done, error)
 
     # ================================================================ filter
-    def _on_filters_failed(self, _filters, msg: str):
-        QMessageBox.warning(self, "Filter gagal diterapkan", msg + "\n\nLog aktif tidak berubah.")
+    def open_filter_dialog(self, filters=None, error: str | None = None) -> FilterDialog | None:
+        """Buka dialog Filter… (non-blocking, modal). `filters`=None -> salinan stack aktif.
+
+        Dipanggil juga setelah Apply gagal, dengan stack yang gagal + pesannya, supaya editan
+        user tidak hilang (log aktif tetap).
+        """
+        c = self.controller
+        if c.busy or not c.session.has_log or (self.filter_dialog is not None and self.filter_dialog.isVisible()):
+            return None
+        dlg = FilterDialog(c.session, self.value_store, c.session.filters if filters is None else filters,
+                           error, self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.accepted.connect(lambda d=dlg: self._on_filter_dialog_accepted(d))
+        dlg.finished.connect(lambda _r, d=dlg: self._forget_dialog(d))
+        self.filter_dialog = dlg
+        dlg.open()
+        return dlg
+
+    def _forget_dialog(self, dlg):
+        if self.filter_dialog is dlg:
+            self.filter_dialog = None
+
+    def _on_filter_dialog_accepted(self, dlg: FilterDialog):
+        stack = list(dlg.stack)
+        if dlg.has_changes():
+            self.controller.apply_filters(stack)
+        else:
+            self.statusBar().showMessage("Filter stack tidak berubah.")
+
+    def _on_filters_failed(self, filters, msg: str):
+        self.statusBar().showMessage("Filter gagal diterapkan. Log aktif tidak berubah.")
+        # dibuka sesudah event saat ini selesai (dialog lama sudah tertutup)
+        QTimer.singleShot(0, lambda: self.open_filter_dialog(filters, msg))
 
     def show_about(self):
         import pm4py

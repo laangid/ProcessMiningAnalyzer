@@ -26,7 +26,7 @@ from analyzer.mapping import auto_mapping, normalize  # noqa: E402
 
 SYNTHETIC = os.path.join(ROOT, "data", "synthetic_edge_cases.xes")
 GUI_MODULES = ["gui.worker", "gui.session", "gui.table_model", "gui.stats_controller", "gui.stats_view",
-               "gui.cases_view", "gui.filter_bar", "gui.value_picker", "gui.import_view", "gui.placeholder", "gui.main_window"]
+               "gui.cases_view", "gui.filter_bar", "gui.value_picker", "gui.filter_dialog", "gui.import_view", "gui.placeholder", "gui.main_window"]
 
 
 @pytest.fixture(scope="module")

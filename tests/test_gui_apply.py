@@ -127,6 +127,8 @@ def test_stale_result_is_discarded(app, win, raw):
     assert wait_for(app, lambda: win.stats.stats is not None)
     assert s.revision == rev and s.filters == []                      # hasil basi tidak terpasang
     assert len(failed) == 1 and failed[0][0] == stack and "dibuang" in failed[0][1]
+    assert wait_for(app, lambda: win.filter_dialog is not None)
+    win.filter_dialog.reject()
     assert all(guarded_widgets(win).values())
 
 
@@ -139,6 +141,9 @@ def test_invalid_stack_rejected_without_job(app, win):
     assert not c.apply_filters(bad)
     assert not c.busy and s.revision == rev
     assert failed and failed[0][0] == bad and "follower" in failed[0][1]
+    assert wait_for(app, lambda: win.filter_dialog is not None)
+    assert win.filter_dialog.stack == bad and not win.filter_dialog.btn_apply.isEnabled()
+    win.filter_dialog.reject()
 
 
 @pytest.mark.parametrize("exc", [FilterError("rusak"), RuntimeError("meledak")])
@@ -158,7 +163,11 @@ def test_apply_failure_keeps_active_log(app, win, monkeypatch, exc):
     assert s.revision == rev and s.active is active and s.filters == []
     assert failed and failed[0][0] == stack and str(exc) in failed[0][1]
     assert all(guarded_widgets(win).values())
-    assert any(kind == "warning" for kind, _ in win.boxes)
+    # dialog dibuka lagi berisi stack yang GAGAL (bukan stack aktif) + pesan error
+    assert wait_for(app, lambda: win.filter_dialog is not None)
+    dlg = win.filter_dialog
+    assert dlg.stack == stack and dlg.lbl_error.isVisibleTo(dlg) and str(exc) in dlg.lbl_error.text()
+    dlg.reject()
 
 
 def test_zero_cases_everywhere(app, win, monkeypatch, tmp_path):
