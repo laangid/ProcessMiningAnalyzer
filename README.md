@@ -68,7 +68,7 @@ Pembacaan BPIC17 (sekitar 1,2 juta event) membutuhkan waktu sekitar 1–3 menit 
    Untuk membuat ulang: `python tests/synthetic_log.py <path_output.xes>` (path wajib).
 
 > Catatan Tahap 2: halaman per soal (langkah 3–7 di atas) dan mode `--cli` sudah dihapus. Soal
-> Tahap 1 akan dijawab lewat filter generik (sesi berikutnya).
+> Tahap 1 kini dijawab dengan merakit filter generik, lihat bagian 3b.
 
 ## 3a. Statistics, Cases, dan ekspor CSV (Tahap 2)
 
@@ -95,29 +95,122 @@ file CSV-nya, karena semua kolom akan tergabung jadi satu. Cara membukanya:
    lalu untuk kolom angka pilih **Change Type → Using Locale…** → *Decimal Number*, locale
    *English (United States)*. Setelah itu klik **Close & Load**.
 
+## 3b. Menjawab soal Tahap 1 dengan filter
+
+Aplikasi tidak punya menu, tombol, atau preset per soal. Setiap soal dijawab dengan **merakit
+filter generik** di dialog **Filter…** (seperti Disco), lalu membaca angkanya di bar filter dan
+tab **Statistics → Global**.
+
+### Cara kerja dialog Filter…
+
+1. Impor BPIC17 di tab **Import** (**Buka file XES...** → **Gunakan mapping**).
+2. Klik **Filter…** di bar filter (di bawah tab). Dialog bekerja di salinan filter stack:
+   - kiri: daftar filter (diterapkan **atas → bawah**), tombol **Tambah ▾** (Attribute / Endpoints /
+     Follower), **Hapus**, **Naik**, **Turun**, **Reset semua**. Filter yang belum lengkap ditandai ⚠;
+   - kanan: editor filter yang dipilih. Nilai dipilih dengan mencentang baris di tabel nilai; kotak
+     **Cari…** mencari teks biasa (tidak peka huruf besar/kecil);
+   - bawah: daftar masalah (bila ada, **Apply** nonaktif), **Apply**, **Batal**.
+3. Klik **Apply**: filter diterapkan di background. Selama proses ini **Buka file XES...**,
+   **Gunakan mapping**, ekspor, dan **Filter…** nonaktif. Bar filter lalu menampilkan isi stack dan
+   "X dari Y case (Z%) · N event". **Batal** membuang semua perubahan; log aktif tidak berubah.
+4. Rata-rata durasi ada di **Statistics → Global**, baris **Durasi case: rata-rata** (hari).
+
+Label level ikut tampil di dialog dan bar filter: **[level event]** (*Keep selected*, memangkas trace)
+dan **[level case]** (*Mandatory*, *Forbidden*, Endpoints, Follower; trace utuh dipertahankan atau
+dibuang).
+
+### Langkah per soal
+
+| Soal | Rakit di dialog Filter… | Hasil BPIC17 |
+|---|---|---|
+| 11.7 A/B | Tanpa filter: **Reset semua** → **Apply** (atau buka log tanpa menambah filter) | 31.509 case; rata-rata 21,90 hari |
+| 11.7 C | **Tambah ▾ → Attribute**; **Kolom:** `concept:name`; **Mode:** *Mandatory [level case]*; centang `O_Accepted` → **Apply** | 17.228 case; 18,13 hari |
+| 11.7 D | Sama seperti 11.7 C, tetapi centang `O_Refused` | 3.720 case; 16,88 hari |
+| 11.7 E | **Tambah ▾ → Endpoints**; **Kolom:** `concept:name`; **Start (event pertama)**: biarkan **Semua nilai** tercentang; **End (event terakhir)**: hapus centang **Semua nilai**, lalu centang `O_Cancelled` → **Apply** | 4.436 case; 23,51 hari |
+| 11.15 | (1) **Tambah ▾ → Attribute**; **Kolom:** `lifecycle:transition`; **Mode:** *Keep selected [level event]*; centang `complete`. (2) **Tambah ▾ → Follower**; **Mode:** *eventually follows*; **Referensi (A)** dan **Follower (B)**: keduanya centang `W_Assess potential fraud`; **Syarat atribut** tidak dicentang → **Apply** | 13 case |
+| 11.18 | Resep 11.15, lalu pilih filter Follower di daftar kiri → centang **Syarat atribut**; **Kolom:** `org:resource`; **Sama** → **Apply** | 3 case |
+| 11.22 | **Tambah ▾ → Follower**; **Mode:** *eventually follows*; **Referensi (A)** `O_Cancelled`; **Follower (B)** `O_Accepted` → **Apply** | 902 case (2,86%) |
+
+Catatan:
+- Pada 11.15/11.18, urutan filter penting: *Keep selected* `complete` harus berada **di atas**
+  Follower (pakai **Naik**/**Turun**), sehingga hanya event complete yang dihitung.
+- Pada 11.18, pasangan event yang resource-nya kosong diabaikan (tidak dianggap "sama").
+- Durasi 11.7 C–E sama dengan Tahap 1 karena filter level case mempertahankan trace utuh. Setelah
+  *Keep selected* (11.15/11.18), durasi di Statistics dihitung dari trace yang sudah dipangkas
+  (perilaku Disco). Di BPIC17 angkanya kebetulan sama dengan trace utuh (28,16 dan 36,94 hari), tetapi
+  secara umum bisa berbeda. Soal 11.15/11.18 sendiri hanya menanyakan jumlah case.
+
+### Angka BPIC17: Tahap 1 vs filter generik
+
+| Soal | Tahap 1 (halaman per soal) | Sekarang (filter generik, resep di atas) | Himpunan case ID |
+|---|---|---|---|
+| 11.7 A/B | 31.509 case; 21,90 hari | 31.509 case; 21,90 hari | identik |
+| 11.7 C | 17.228 case; 18,13 hari | 17.228 case; 18,13 hari | identik |
+| 11.7 D | 3.720 case; 16,88 hari | 3.720 case; 16,88 hari | identik |
+| 11.7 E | 4.436 case; 23,51 hari | 4.436 case; 23,51 hari | identik |
+| 11.15 | 13 case | 13 case | identik |
+| 11.18 | 3 case | 3 case | identik |
+| 11.22 | 902 case (2,86%) | 902 case (2,86%) | identik |
+
+Sumber kolom Tahap 1: output CLI tag `tahap1-final` (commit `86dbe9c`), dijalankan 2 Desember 2026
+dari git worktree sementara dengan
+`python main.py --cli "<path>/BPI Challenge 2017.xes.gz" --out <folder sementara>`. Kolom "Sekarang"
+dihitung dengan resep `docs/resep/*.json` lewat kode filter yang sama dengan GUI. Daftar case ID tiap
+soal dibandingkan dengan `exercise_<soal>_daftar_case.csv` dari CLI lama, dan hasilnya identik untuk
+ketujuh soal. Penerapan filter terlama 1,8 detik (11.18).
+
+### Perbedaan dengan Tahap 1
+
+- **Nilai dicocokkan persis** (case-sensitive, tipe ikut menentukan: `"20"` ≠ `20`). Tahap 1
+  mencocokkan nama aktivitas tanpa membedakan huruf besar/kecil. Soal menulis
+  "W_Assess Potential Fraud", tetapi di log tertulis `W_Assess potential fraud` (huruf kecil). Pilih
+  nilai dari daftar di dialog, jangan diketik ulang.
+- File `docs/resep/*.json` berisi ketujuh resep di atas dalam format `ProcessMiningAnalyzer.filter_stack`.
+  File ini dipakai skrip verifikasi pengembang (`python scripts/inspect_log.py <xes> --filters
+  docs/resep/11_7_E.json`) dan regression test (`tests/test_recipes.py`). Aplikasi **tidak** memuat
+  file ini, dan GUI belum punya fitur simpan/muat filter stack.
+
 ## 4. Struktur folder
 
 ```
 BPIC17-Analyzer/
-├── main.py                  # entry point GUI
+├── main.py                    # entry point GUI (satu-satunya cara memakai aplikasi)
 ├── requirements.txt
 ├── README.md
-├── analyzer/                # mesin analisis, tanpa GUI
-│   ├── loader.py            # F01  impor XES via pm4py.read_xes + validasi + urutan event
-│   ├── core.py              # fungsi primitif bersama (durasi, contains, endpoint, complete, ...)
-│   ├── overview.py          # F02  statistik dasar
-│   ├── exercises.py         # referensi regression Tahap 1 (bukan fitur app)
-│   ├── result.py            # format hasil standar (AnalysisResult)
-│   └── export.py            # F07  ekspor CSV
-├── gui/                     # PySide6
-│   ├── main_window.py       # jendela utama
-│   ├── table_model.py       # tabel pandas + pencarian
-│   └── worker.py            # background thread (GUI tidak membeku)
-├── tests/
-│   ├── synthetic_log.py     # generator log sintetis edge case
-│   └── test_exercises.py    # 19 unit test (pytest)
+├── CLAUDE.md                  # aturan pengembangan (milik pemilik repo)
+├── analyzer/                  # logika tanpa GUI (dipanggil GUI dan skrip verifikasi)
+│   ├── loader.py              # baca XES (.xes / .xes.gz) via PM4Py + validasi dasar
+│   ├── mapping.py             # mapping kolom (case ID, activity, timestamp, resource) + normalisasi
+│   ├── session.py             # LogSession: log mentah, mapping, log ternormalisasi, filter stack, log aktif
+│   ├── filters.py             # filter Attribute / Endpoints / Follower + filter stack + JSON
+│   ├── stats.py               # statistik Global/Activity/Resource/Attribute, varian, daftar case
+│   ├── core.py                # durasi case (hari)
+│   ├── formatting.py          # format angka gaya Indonesia (1.050, 2,86%, 21,90 hari)
+│   └── export.py              # ekspor CSV (daftar case, daftar varian, log aktif)
+├── gui/                       # PySide6
+│   ├── main_window.py         # jendela utama: tab Import · Map · Statistics · Cases · Discovery · Evaluation
+│   ├── session.py             # SessionController: impor, mapping, Apply filter di background
+│   ├── import_view.py         # tab Import (pilih file + panel mapping + ringkasan)
+│   ├── filter_bar.py          # bar filter (selalu tampil) + tombol Filter…
+│   ├── filter_dialog.py       # dialog Filter… (merakit filter stack)
+│   ├── value_picker.py        # pemilih nilai (centang + Cari…) untuk editor filter
+│   ├── stats_controller.py    # statistik log aktif di background (dibagi Statistics & Cases)
+│   ├── stats_view.py          # tab Statistics
+│   ├── cases_view.py          # tab Cases (varian → case → trace)
+│   ├── table_model.py         # model tabel Qt untuk DataFrame
+│   ├── placeholder.py         # halaman yang belum dikerjakan (Map, Discovery, Evaluation)
+│   └── worker.py              # background thread (GUI tidak membeku)
+├── scripts/
+│   └── inspect_log.py         # alat pengembang: verifikasi headless (--filters, --stats, --export)
+├── docs/
+│   ├── progress.md            # catatan per sesi + checklist uji manual
+│   └── resep/                 # resep filter soal Tahap 1 (JSON) untuk inspect_log.py & test; TIDAK dimuat aplikasi
+├── tests/                     # pytest (test GUI memakai Qt offscreen)
+│   ├── synthetic_log.py       # generator log sintetis edge case (path output wajib)
+│   ├── filter_fixtures.py     # fixture in-memory untuk test filter
+│   └── test_*.py
 └── data/
-    └── synthetic_edge_cases.xes
+    └── synthetic_edge_cases.xes   # log sintetis (dataset asli tidak di-commit)
 ```
 
 ## 5. Pemetaan soal → fungsi
