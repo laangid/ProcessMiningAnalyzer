@@ -53,6 +53,8 @@ class MainWindow(QMainWindow):
         self.stats = StatsController(self.controller, self)
         self.value_store = ValueCatalogStore(self.controller.session, self)   # nilai untuk dialog Filter…
         self.profile_store = LogProfileStore(self.controller.session, self)   # info log untuk editor filter
+        # dihitung di background begitu log baru dimuat, supaya biasanya sudah siap saat dialog Filter… dibuka
+        self.controller.log_loaded.connect(self.profile_store.request)
         self.filter_dialog: FilterDialog | None = None
 
         # ---- tab bar + bar filter + halaman

@@ -106,7 +106,8 @@ tab **Statistics → Global**.
 1. Impor BPIC17 di tab **Import** (**Buka file XES...** → **Gunakan mapping**).
 2. Klik **Filter…** di bar filter (di bawah tab). Dialog bekerja di salinan filter stack:
    - kiri: daftar filter (diterapkan **atas → bawah**), tombol **Tambah ▾** (Attribute / Endpoints /
-     Follower), **Hapus**, **Naik**, **Turun**, **Reset semua**. Filter yang belum lengkap ditandai ⚠;
+     Follower / Timeframe / Variation / Performance / Case subset, lihat 3c), **Hapus**, **Naik**,
+     **Turun**, **Reset semua**. Filter yang belum lengkap ditandai ⚠;
    - kanan: editor filter yang dipilih. Nilai dipilih dengan mencentang baris di tabel nilai; kotak
      **Cari…** mencari teks biasa (tidak peka huruf besar/kecil);
    - bawah: daftar masalah (bila ada, **Apply** nonaktif), **Apply**, **Batal**.
@@ -116,8 +117,8 @@ tab **Statistics → Global**.
 4. Rata-rata durasi ada di **Statistics → Global**, baris **Durasi case: rata-rata** (hari).
 
 Label level ikut tampil di dialog dan bar filter: **[level event]** (*Keep selected*, memangkas trace)
-dan **[level case]** (*Mandatory*, *Forbidden*, Endpoints, Follower; trace utuh dipertahankan atau
-dibuang).
+dan **[level case]** (*Mandatory*, *Forbidden*, Endpoints, Follower, Timeframe, Variation, Performance,
+Case subset; trace utuh dipertahankan atau dibuang).
 
 ### Langkah per soal
 
@@ -168,7 +169,71 @@ ketujuh soal. Penerapan filter terlama 1,8 detik (11.18).
 - File `docs/resep/*.json` berisi ketujuh resep di atas dalam format `ProcessMiningAnalyzer.filter_stack`.
   File ini dipakai skrip verifikasi pengembang (`python scripts/inspect_log.py <xes> --filters
   docs/resep/11_7_E.json`) dan regression test (`tests/test_recipes.py`). Aplikasi **tidak** memuat
-  file ini, dan GUI belum punya fitur simpan/muat filter stack.
+  file ini secara otomatis dan tidak punya daftar resep bawaan (lihat **Simpan/Muat filter stack** di 3c).
+
+## 3c. Filter ala Disco, Simpan/Muat filter stack, dan ekspor XES (Tahap 2)
+
+### Tujuh tipe filter
+
+| Tipe | Mode | Level |
+|---|---|---|
+| Attribute | keep selected | [level event] (memangkas trace) |
+| Attribute | mandatory / forbidden | [level case] |
+| Endpoints | discard cases (nilai event pertama/terakhir, kolom apa pun kecuali timestamp) | [level case] |
+| Follower | eventually / directly / never eventually / never directly, syarat atribut sama/beda opsional | [level case] |
+| Timeframe | contained / intersecting / started / completed | [level case] |
+| Variation | jumlah case per varian (min–max) | [level case] |
+| Performance | durasi case atau jumlah event per case (min–max) | [level case] |
+| Case subset | N case pertama menurut waktu mulai | [level case] |
+
+- Semua filter dihitung atas **log input filter**, yaitu output filter di atasnya dalam stack. Start/end,
+  durasi, dan varian case juga dihitung dari log input itu. Daftar nilai, rentang default, dan info di
+  editor (mis. "Log asli: 846 varian, case per varian maks 35") diambil dari log **sebelum filter apa
+  pun**, seperti Disco. Selama info itu dihitung, editor menampilkan "Menghitung info log…" tetapi tetap
+  bisa diisi.
+- **Timeframe**: batas UTC dengan presisi milidetik, **inklusif di kedua ujung**. Defaultnya rentang
+  log (awal dibulatkan ke bawah, akhir ke atas); tombol **Reset ke rentang log** mengembalikannya.
+  Rentang case = event pertama sampai terakhir. *Intersecting* sengaja inklusif, sedangkan
+  `pm4py.filter_time_range` memakai batas ketat. Hasilnya berbeda hanya untuk case yang menyentuh
+  batas persis. Tanpa mode *trim*.
+- **Variation** dan **Performance**: rentang [min, max] inklusif; centang **Tanpa batas** untuk max
+  tanpa batas. Varian = urutan aktivitas, definisinya sama dengan tab Cases. Durasi diisi dalam
+  menit/jam/hari, disimpan dalam detik (dibulatkan ke detik terdekat). Mengganti satuan hanya mengubah
+  tampilan, nilai filter tidak berubah.
+- **Case subset** (bukan filter Disco; untuk subset bila discovery di log penuh gagal): urut naik
+  menurut waktu mulai, tie-break case ID **sebagai teks** (`Application_10` sebelum `Application_2`),
+  jadi hasilnya deterministik. N = 0 ditandai ⚠.
+
+### Simpan/Muat filter stack
+
+- **File → Filter stack → Simpan…** menyimpan filter stack **aktif** (yang sudah di-Apply) ke file
+  `.json` pilihan user (format `ProcessMiningAnalyzer.filter_stack` v1). Menu ini nonaktif bila stack
+  kosong.
+- **File → Filter stack → Muat…** membaca file `.json` pilihan user lalu **membuka dialog Filter…**
+  berisi stack itu. Stack **tidak langsung diterapkan**: filter yang bermasalah terhadap log sekarang
+  ditandai ⚠ (Apply nonaktif). Periksa dulu, lalu tekan **Apply**. File rusak atau skemanya salah
+  memunculkan pesan, dan log aktif tidak berubah. Muat nonaktif selama dialog Filter… terbuka atau ada
+  proses yang berjalan.
+- Bedanya dengan `docs/resep/`: file resep di sana hanya untuk skrip verifikasi dan regression test.
+  Aplikasi tidak punya daftar resep bawaan. Kalau ingin, file resep bisa dibuka lewat **Muat…** seperti
+  file lain.
+- Dialog simpan/muat (juga ekspor CSV/XES) mulai di folder yang terakhir dipakai. Kalau belum ada, di
+  **Documents**, bukan folder `data/` repo.
+
+### Ekspor XES
+
+- **File → Ekspor → Log aktif (XES)…** (default `.xes.gz`, bisa `.xes`) berjalan di background. Selama
+  ekspor, Import, **Filter…**, ekspor lain, dan Simpan/Muat nonaktif. Selesai → dialog berisi jumlah
+  case/event, ukuran, waktu, dan peringatan (mis. karakter XML tidak valid, atribut `case:*` tidak
+  konstan dalam case).
+- Isinya hanya log aktif dengan kolom asli (tanpa kolom bantu). Ekspor **deterministik**: log aktif
+  yang sama menghasilkan file byte-identik.
+- Atribut log yang ditulis: `pma:source` (nama file asal) dan `pma:filter_stack` (JSON filter stack).
+  Atribut log asli (mis. `meta_*` BPIC17/Sepsis) **tidak dibawa**.
+- Saat file hasil ekspor dibuka lewat **Buka file XES...**, ringkasan Import menampilkan baris
+  **Atribut log**: `pma:source` apa adanya, `pma:filter_stack` sebagai ringkasan
+  ("2 filter: Timeframe contained · Performance jumlah event per case") dengan link **Lihat…** untuk
+  JSON lengkapnya. Atribut log lain diringkas: maksimal 5 ditampilkan, sisanya "+ N atribut lain".
 
 ## 4. Struktur folder
 
