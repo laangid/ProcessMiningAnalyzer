@@ -73,8 +73,32 @@ def _factorize(s: pd.Series):
                             use_na_sentinel=True)
 
 
+UNICODE_SORT_MIN = 1_000                 # di bawah ini argsort object sudah instan
+UNICODE_SORT_MAX_BYTES = 256 * 2 ** 20   # batas memori salinan <U (lebar = string terpanjang)
+
+
+def _unicode_order(values: np.ndarray) -> np.ndarray | None:
+    """argsort teks murni lewat array unicode NumPy (<U), atau None bila tidak berlaku.
+
+    Urutannya identik dengan perbandingan str Python (codepoint), tetapi sort <U berjalan
+    TANPA memegang GIL, sedangkan argsort array object memegang GIL sepanjang sort
+    (BPIC17 EventID, 1,2 juta nilai acak: jeda thread GUI ±2,5 detik). Tidak dipakai bila
+    ada nilai bukan str, string berakhiran NUL (dibuang NumPy), atau salinan terlalu besar.
+    """
+    if len(values) < UNICODE_SORT_MIN or not all(type(v) is str for v in values):
+        return None
+    width = max(map(len, values))
+    if width == 0 or width * 4 * len(values) > UNICODE_SORT_MAX_BYTES or any(v.endswith("\x00") for v in values):
+        return None
+    return np.argsort(values.astype(f"<U{width}"), kind="stable")
+
+
 def _natural_order(values: np.ndarray) -> np.ndarray:
     """Indeks yang mengurutkan `values` secara alami (angka numerik, teks alfabetis); campuran -> teks."""
+    if values.dtype == object:
+        order = _unicode_order(values)
+        if order is not None:
+            return order
     try:
         return np.argsort(values, kind="stable")
     except TypeError:

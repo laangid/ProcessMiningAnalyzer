@@ -38,6 +38,8 @@ from .table_model import fit_columns, make_table_view
 MAX_SHOWN = MAX_ATTRIBUTE_VALUES
 SEARCH_DEBOUNCE_MS = 250
 LOADING = "Memuat nilai…"
+SEARCH_U_MIN = 1_000                     # jalur np.strings hanya untuk kolom besar
+SEARCH_U_MAX_BYTES = 256 * 2 ** 20       # batas memori array <U
 
 
 def value_key(v) -> tuple:
@@ -56,7 +58,8 @@ class ValueCatalog:
     seconds: float = 0.0
 
     def __post_init__(self):
-        self._lower: pd.Series | None = None
+        self._lower: pd.Series | None = None      # jalur umum (pandas, object)
+        self._lower_u: np.ndarray | None = None   # jalur cepat: teks ASCII sebagai array <U huruf kecil
 
     @property
     def n_values(self) -> int:
@@ -66,6 +69,23 @@ class ValueCatalog:
     def truncated(self) -> bool:
         return self.n_values > MAX_SHOWN
 
+    def prepare_search(self) -> None:
+        """Siapkan teks huruf kecil (sekali). Dipanggil di background untuk kolom besar.
+
+        Kolom besar ASCII (mis. EventID) memakai np.strings (ufunc yang melepas GIL, jadi GUI
+        tidak tersendat); hasilnya identik dengan str.lower() Python untuk teks ASCII. Kolom
+        lain memakai pandas .str.lower() (aturan huruf kecil Unicode Python apa adanya).
+        """
+        if self._lower is not None or self._lower_u is not None:
+            return
+        t = self.texts
+        width = max(map(len, t), default=0)
+        if (len(t) >= SEARCH_U_MIN and width and width * 4 * len(t) <= SEARCH_U_MAX_BYTES
+                and all(s.isascii() and "\x00" not in s for s in t)):
+            self._lower_u = np.strings.lower(t.astype(f"<U{width}"))
+        else:
+            self._lower = pd.Series(t, dtype=object).str.lower()
+
     def search(self, text: str, limit: int = MAX_SHOWN) -> tuple:
         """-> (indeks baris yang tampil (maks `limit`, urut frekuensi), jumlah total yang cocok).
 
@@ -74,9 +94,14 @@ class ValueCatalog:
         text = (text or "").strip()
         if not text:
             return np.arange(min(self.n_values, limit)), self.n_values
-        if self._lower is None:
-            self._lower = pd.Series(self.texts, dtype=object).str.lower()
-        mask = self._lower.str.contains(text.lower(), regex=False, na=False).to_numpy(dtype=bool)
+        self.prepare_search()
+        needle = text.lower()
+        if self._lower_u is not None:
+            # teks ASCII tanpa NUL tidak mungkin memuat needle non-ASCII atau ber-NUL
+            mask = (np.strings.find(self._lower_u, needle) >= 0) if needle.isascii() and "\x00" not in needle \
+                else np.zeros(self.n_values, dtype=bool)
+        else:
+            mask = self._lower.str.contains(needle, regex=False, na=False).to_numpy(dtype=bool)
         hits = np.flatnonzero(mask)
         return hits[:limit], len(hits)
 
@@ -98,6 +123,7 @@ def build_catalog(df: pd.DataFrame, column: str) -> ValueCatalog:
     texts[:] = [v if type(v) is str else value_text(v) for v in vals]
     cat = ValueCatalog(column=column, values=values, texts=texts,
                        n_events=t["n_events"].to_numpy(dtype=np.int64), n_cases=t["n_cases"].to_numpy(dtype=np.int64))
+    cat.prepare_search()          # sekali, di background: pencarian pertama tidak menunggu
     cat.seconds = time.perf_counter() - t0
     return cat
 

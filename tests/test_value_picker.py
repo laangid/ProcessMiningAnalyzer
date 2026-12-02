@@ -230,3 +230,30 @@ def test_background_loading_and_search(app):
     p.set_column("id")                                            # dibuka lagi: dari cache, tanpa memuat
     assert not p.is_loading()
     assert isinstance(np.asarray(p.model.rows), np.ndarray)
+
+
+def test_fast_ascii_search_matches_pandas_path(monkeypatch):
+    """Kolom besar ASCII memakai np.strings (melepas GIL); hasil cari harus identik dengan jalur pandas."""
+    import gui.value_picker as vp
+    rng = np.random.default_rng(11)
+    vals = [f"Ev{x}_{c}" for x, c in zip(rng.integers(0, 10**6, 3_000), rng.choice(list("AbC?(+[*.\ "), 3_000))]
+    vals += ["MiXeD Case", "k-lower", "?", "a(b", "x+y"]
+    df = pd.DataFrame({CASE_COL: [f"c{i % 30}" for i in range(len(vals))], "v": vals})
+    fast = build_catalog(df, "v")
+    assert fast._lower_u is not None
+    monkeypatch.setattr(vp, "SEARCH_U_MIN", 10**9)
+    slow = build_catalog(df, "v")
+    assert slow._lower_u is None and slow._lower is not None
+    for q in ["?", "(", "+", "[", "*", ".", "\\", "mixed", "CASE", "ev12", "_a", " ", "\u212a-lower", "é", "x\x00"]:
+        r1, n1 = fast.search(q)
+        r2, n2 = slow.search(q)
+        assert n1 == n2 and np.array_equal(r1, r2), q
+
+
+def test_non_ascii_column_uses_pandas_path():
+    vals = [f"Aktivität {i}" for i in range(1_500)]
+    df = pd.DataFrame({CASE_COL: ["c"] * len(vals), "v": vals})
+    cat = build_catalog(df, "v")
+    assert cat._lower_u is None
+    rows, n = cat.search("AKTIVITÄT 149")
+    assert n == 11                                                 # 149, 1490..1499

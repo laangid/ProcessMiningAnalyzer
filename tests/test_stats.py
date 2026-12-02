@@ -259,3 +259,31 @@ def test_global_rows_formatted():
     r = dict(S.global_rows(st.glob))
     assert r["Case"] == "2" and r["Durasi case: rata-rata"] == "2,00 hari"
     assert r["Event per case: rata-rata"] == "2,50" and r["Mulai"] == "2020-01-01 00:00:00 UTC"
+
+
+def test_natural_order_unicode_path_matches_object_sort():
+    """Jalur sort <U (melepas GIL) harus identik dengan argsort object (perbandingan str Python)."""
+    rng = np.random.default_rng(7)
+    words = [f"ApplState_{x}" for x in rng.integers(10**9, 2 * 10**9, 5_000)]
+    words += ["Äb", "ab", "Ab", "a b", "é", "z", "10", "9", "\U0001F600", "\uffff", "x\x00y", " lead"]
+    vals = np.array(words, dtype=object)
+    assert S._unicode_order(vals) is not None
+    assert np.array_equal(S._natural_order(vals), np.argsort(vals, kind="stable"))
+
+
+@pytest.mark.parametrize("extra", [[5], ["akhir\x00"], [None]])
+def test_natural_order_falls_back_for_non_text(extra):
+    vals = np.array([f"v{i}" for i in range(2_000)] + extra, dtype=object)
+    assert S._unicode_order(vals) is None
+    if extra == ["akhir\x00"]:
+        assert np.array_equal(S._natural_order(vals), np.argsort(vals, kind="stable"))
+
+
+def test_value_frequency_order_same_with_unicode_sort(monkeypatch):
+    rng = np.random.default_rng(3)
+    ids = [f"E{x}" for x in rng.permutation(3_000)] + ["E1", "E1", "E2"]
+    df = pd.DataFrame({CASE: [f"c{i % 40}" for i in range(len(ids))], "eid": ids})
+    fast = S.value_frequency(df, "eid").table
+    monkeypatch.setattr(S, "_unicode_order", lambda v: None)
+    slow = S.value_frequency(df, "eid").table
+    pd.testing.assert_frame_equal(fast, slow)
