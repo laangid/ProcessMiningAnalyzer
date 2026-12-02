@@ -8,6 +8,7 @@ Modul:
 - core       : primitif bersama (durasi case)
 - stats      : statistik log aktif (Global, Activity, Resource, Attribute, varian, case)
 - export     : ekspor CSV
+- discovery  : Alpha Miner & Inductive Miner (PM4Py) atas log aktif, catatan run, tanda tangan struktur
 - formatting : format angka/waktu gaya Indonesia untuk UI
 """
 
