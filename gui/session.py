@@ -44,6 +44,7 @@ from analyzer.session import LogSession
 
 from . import worker
 
+CLOSING_MSG = "Menunggu proses selesai sebelum menutup…"
 MODEL_NONE = "Belum ada model. Jalankan Alpha Miner atau Inductive Miner pada log aktif."
 MODEL_CLEARED = ("Model dihapus karena log aktif berubah (filter diterapkan atau log baru dimuat). "
                  "Jalankan ulang discovery.")
@@ -94,6 +95,8 @@ class SessionController(QObject):
         self.pending: RawLog | None = None   # file yang tampil di panel mapping
         self.busy_since: float | None = None
         self.busy_kind: str | None = None
+        self.busy_msg: str = ""
+        self.closing: bool = False              # aplikasi menunggu ditutup (lihat begin_closing)
         self.model = None                       # DiscoveryResult model aktif, atau None
         self.model_png: bytes | None = None     # PNG fallback bila SVG tidak valid di QtSvg
         self.model_message: str = MODEL_NONE    # status bila tidak ada model (atau catatan run)
@@ -110,11 +113,12 @@ class SessionController(QObject):
     def _set_busy(self, busy: bool, msg: str, kind: str | None = None) -> None:
         self.busy_since = time.monotonic() if busy else None
         self.busy_kind = kind if busy else None
+        self.busy_msg = msg if busy else ""
         self.busy_changed.emit(busy, msg)
 
     # ---------------------------------------------------------------- parse
     def parse(self, path: str) -> bool:
-        if self.busy:
+        if self.busy or self.closing:
             return False
         self._set_busy(True, f"Mengimpor {path} ...", "import")
 
@@ -124,7 +128,7 @@ class SessionController(QObject):
             except LogValidationError as exc:
                 return False, str(exc)
 
-        worker.start(job, self._on_parsed, lambda m: self._on_crash(m, self.parse_failed), self.progress.emit)
+        self._launch(job, self._on_parsed, lambda m: self._on_crash(m, self.parse_failed))
         return True
 
     def _on_parsed(self, payload) -> None:
@@ -140,7 +144,7 @@ class SessionController(QObject):
 
     # ---------------------------------------------------------------- mapping
     def apply_mapping(self, mapping: ColumnMapping) -> bool:
-        if self.busy or self.pending is None:
+        if self.busy or self.closing or self.pending is None:
             return False
         raw = self.pending
         self._set_busy(True, f"Menerapkan mapping pada {raw.filename} ...", "mapping")
@@ -163,7 +167,7 @@ class SessionController(QObject):
                 self._set_busy(False, "Mapping ditolak.")
                 self.mapping_failed.emit(value)
 
-        worker.start(job, done, lambda m: self._on_crash(m, self.mapping_failed), self.progress.emit)
+        self._launch(job, done, lambda m: self._on_crash(m, self.mapping_failed))
         return True
 
     # ---------------------------------------------------------------- filter stack (Apply)
@@ -176,7 +180,7 @@ class SessionController(QObject):
         log aktif tidak berubah. Mengembalikan False bila tidak dijalankan (belum ada log/sibuk).
         """
         s = self.session
-        if self.busy or not s.has_log:
+        if self.busy or self.closing or not s.has_log:
             return False
         filters = list(filters)
         df, base = s.normalized.df, s.revision
@@ -212,7 +216,7 @@ class SessionController(QObject):
             self._set_busy(False, "Filter gagal diterapkan. Log aktif tidak berubah.")
             self.filters_failed.emit(filters, "Kesalahan tak terduga:\n" + m)
 
-        worker.start(job, done, error, self.progress.emit)
+        self._launch(job, done, error)
         return True
 
     # ---------------------------------------------------------------- discovery (satu model aktif)
@@ -239,7 +243,7 @@ class SessionController(QObject):
         log aktif 0 case / algoritma tidak dikenal).
         """
         s = self.session
-        if self.busy or not s.has_log or algorithm not in ALGORITHMS or self.active_case_count() == 0:
+        if self.busy or self.closing or not s.has_log or algorithm not in ALGORITHMS or self.active_case_count() == 0:
             return False
         alg = ALGORITHMS[algorithm]
         rev, df, filters, source = s.revision, s.active, list(s.filters), s.raw.filename
@@ -264,12 +268,31 @@ class SessionController(QObject):
             if rev == s.revision:
                 self._set_model(None, f"Discovery {alg.label} gagal:\n{m}", failed=True)
 
-        return self._start_job(f"Discovery {alg.label} ...", job, done, error, "discovery")
+        return self._start_job(f"Discovery {alg.label}…", job, done, error, "discovery")
 
     def _start_job(self, msg, job, done, error, kind) -> bool:
         self._set_busy(True, msg, kind)
-        worker.start(job, done, error, self.progress.emit)
+        self._launch(job, done, error)
         return True
+
+    # ---------------------------------------------------------------- penutupan aplikasi
+    def begin_closing(self) -> None:
+        """Aplikasi menunggu ditutup: tidak ada job baru; hasil job yang masih berjalan tidak
+        ditampilkan/dipasang (file ekspor tetap diselesaikan oleh job itu sendiri)."""
+        self.closing = True
+        worker.stop_accepting()
+
+    def _launch(self, job, done, error) -> None:
+        """worker.start + gerbang `closing` di callback (main thread)."""
+        def guard(fn):
+            def wrapped(arg):
+                if self.closing:
+                    self._set_busy(False, CLOSING_MSG)
+                    return
+                fn(arg)
+            return wrapped
+        if worker.start(job, guard(done), guard(error), self.progress.emit) is None:
+            self._set_busy(False, CLOSING_MSG)
 
     # ---------------------------------------------------------------- pekerjaan berat lain (mis. ekspor)
     def run_job(self, msg: str, job, on_done, on_error, kind: str = "export") -> bool:
@@ -277,7 +300,7 @@ class SessionController(QObject):
 
         on_done(hasil) / on_error(pesan) dipanggil di main thread setelah status sibuk dilepas.
         """
-        if self.busy:
+        if self.busy or self.closing:
             return False
         self._set_busy(True, msg, kind)
 
@@ -289,7 +312,7 @@ class SessionController(QObject):
             self._set_busy(False, "Terjadi kesalahan.")
             on_error(m)
 
-        worker.start(job, done, error, self.progress.emit)
+        self._launch(job, done, error)
         return True
 
     # ---------------------------------------------------------------- error tak terduga

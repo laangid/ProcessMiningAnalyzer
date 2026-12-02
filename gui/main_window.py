@@ -24,9 +24,12 @@ import analyzer
 from analyzer.export import EMPTY_LOG_MESSAGE, EXPORT_KINDS, default_filename, export_kind
 from analyzer.filters import FilterError, load_stack, stack_to_json
 from analyzer.formatting import fmt_bytes, fmt_int, fmt_seconds
+from analyzer.model_export import MODEL_FORMATS, ModelExportError, default_model_filename, export_model
+from analyzer.petri_render import RenderError
 from analyzer.stats import compute_log_stats
 from analyzer.xes_export import default_xes_filename, export_xes
 
+from . import worker
 from .cases_view import CasesView
 from .discovery_view import DiscoveryView
 from .filter_bar import FilterBar
@@ -34,7 +37,7 @@ from .filter_dialog import FilterDialog
 from .import_view import ImportView
 from .log_profile_store import LogProfileStore
 from .placeholder import PlaceholderPage
-from .session import SessionController
+from .session import CLOSING_MSG, SessionController
 from .stats_controller import StatsController
 from .stats_view import StatsView
 from .value_picker import ValueCatalogStore
@@ -42,6 +45,9 @@ from .value_picker import ValueCatalogStore
 APP_NAME = "ProcessMiningAnalyzer"
 NEXT_SESSION = "Bagian ini dikerjakan di sesi berikutnya."
 TABS = ["Import", "Map", "Statistics", "Cases", "Discovery", "Evaluation"]
+MODEL_FILE_FILTERS = {"png": "PNG (*.png)", "svg": "SVG (*.svg)", "pnml": "PNML (*.pnml)",
+                      "json": "Ringkasan run JSON (*.json)"}
+MODEL_MENU_ORDER = ("png", "svg", "pnml", "json")
 
 
 class MainWindow(QMainWindow):
@@ -51,6 +57,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 820)
         self.controller = SessionController(self)
         self._export_dir = ""
+        self._closing = False        # menunggu job selesai sebelum menutup (lihat closeEvent)
         self.stats = StatsController(self.controller, self)
         self.value_store = ValueCatalogStore(self.controller.session, self)   # nilai untuk dialog Filter…
         self.profile_store = LogProfileStore(self.controller.session, self)   # info log untuk editor filter
@@ -95,7 +102,7 @@ class MainWindow(QMainWindow):
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
         self.controller.busy_changed.connect(self._on_busy)
-        self.controller.progress.connect(lambda m: self.statusBar().showMessage(m))
+        self.controller.progress.connect(lambda m: self.statusBar().showMessage(CLOSING_MSG if self._closing else m))
         self.controller.filters_failed.connect(self._on_filters_failed)
 
         self._build_menu()
@@ -113,6 +120,7 @@ class MainWindow(QMainWindow):
             return self.cases_view
         if name == "Discovery":
             self.discovery_view = DiscoveryView(self.controller)
+            self.discovery_view.export_requested.connect(self.export_model)
             return self.discovery_view
         return PlaceholderPage(name, NEXT_SESSION, self.controller)
 
@@ -136,6 +144,15 @@ class MainWindow(QMainWindow):
         self.xes_action.triggered.connect(self.export_xes)
         em.addAction(self.xes_action)
         self.export_actions.append(self.xes_action)
+        em.addSeparator()
+        mm = em.addMenu("Model")
+        self.model_actions = {}
+        for fmt in MODEL_MENU_ORDER:
+            a = QAction(f"{MODEL_FORMATS[fmt]}...", self)
+            a.triggered.connect(lambda _checked=False, f=fmt: self.export_model(f))
+            mm.addAction(a)
+            self.model_actions[fmt] = a
+        self.controller.model_changed.connect(self._update_export_actions)
         fm = m.addMenu("Filter stack")
         self.save_stack_action = QAction("Simpan...", self)
         self.save_stack_action.triggered.connect(self.save_filter_stack)
@@ -185,6 +202,9 @@ class MainWindow(QMainWindow):
         self.open_action.setEnabled(not busy)
         self.save_stack_action.setEnabled(ok and bool(self.controller.session.filters))
         self.load_stack_action.setEnabled(ok and not self._dialog_open())
+        m = self.controller.model
+        for fmt, a in self.model_actions.items():
+            a.setEnabled(m is not None and not busy and (m.svg is not None or fmt in ("pnml", "json")))
 
     def export_csv(self, kind: str):
         """Ekspor daftar case / daftar varian / log aktif (format mesin, lihat analyzer/export.py)."""
@@ -367,6 +387,7 @@ class MainWindow(QMainWindow):
         dlg = FilterDialog(c.session, self.value_store, c.session.filters if filters is None else filters,
                            error, self, profiles=self.profile_store)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.apply_blocker = self._apply_block_reason
         dlg.accepted.connect(lambda d=dlg: self._on_filter_dialog_accepted(d))
         dlg.finished.connect(lambda _r, d=dlg: self._forget_dialog(d))
         self.filter_dialog = dlg
@@ -382,14 +403,122 @@ class MainWindow(QMainWindow):
     def _on_filter_dialog_accepted(self, dlg: FilterDialog):
         stack = list(dlg.stack)
         if dlg.has_changes():
-            self.controller.apply_filters(stack)
+            if not self.controller.apply_filters(stack) and self.controller.busy:
+                # pengaman kedua (dialog biasanya sudah menahan Apply lewat apply_blocker)
+                self.statusBar().showMessage("Filter tidak diterapkan: masih ada proses yang berjalan.")
+                QMessageBox.information(self, "Filter", self._apply_block_reason() or "")
         else:
             self.statusBar().showMessage("Filter stack tidak berubah.")
+
+    def _apply_block_reason(self) -> str | None:
+        c = self.controller
+        if c.closing:
+            return CLOSING_MSG
+        if c.busy:
+            what = (c.busy_msg or "yang sedang berjalan").rstrip(". …")
+            return (f"Tunggu proses \"{what}\" selesai sebelum menerapkan filter. Dialog tetap terbuka; "
+                    "tekan Apply lagi setelah proses selesai.")
+        return None
 
     def _on_filters_failed(self, filters, msg: str):
         self.statusBar().showMessage("Filter gagal diterapkan. Log aktif tidak berubah.")
         # dibuka sesudah event saat ini selesai (dialog lama sudah tertutup)
         QTimer.singleShot(0, lambda: self.open_filter_dialog(filters, msg))
+
+    # ================================================================ ekspor model
+    def export_model(self, fmt: str):
+        """Ekspor model aktif: PNG (150 dpi) / SVG / PNML / ringkasan run JSON, di background."""
+        c = self.controller
+        m = c.model
+        label = MODEL_FORMATS[fmt]
+        title = f"Ekspor model ({label})"
+        if m is None:
+            QMessageBox.information(self, title, "Belum ada model. Jalankan discovery di tab Discovery.")
+            return
+        if c.busy:
+            QMessageBox.information(self, title, "Masih ada proses yang berjalan. Tunggu sampai selesai.")
+            return
+        if fmt in ("png", "svg") and m.svg is None:
+            QMessageBox.information(self, title, "Gambar model tidak tersedia: render gagal ("
+                                    + (m.render_error or "model belum dirender")
+                                    + ").\n\nPNML dan ringkasan run (JSON) tetap bisa diekspor.")
+            return
+        rec = m.record
+        path, _ = QFileDialog.getSaveFileName(
+            self, title, os.path.join(self._start_dir(), default_model_filename(rec.source_name, rec.algorithm, fmt)),
+            MODEL_FILE_FILTERS[fmt])
+        if not path:
+            return
+        ext = "." + fmt
+        if not path.lower().endswith(ext):
+            path += ext
+        self._remember_dir(path)
+
+        def job(_progress):
+            try:
+                return True, export_model(m, fmt, path)
+            except (OSError, ModelExportError, RenderError) as exc:
+                return False, f"{exc}\n\nPastikan folder bisa ditulisi dan file tidak sedang dibuka aplikasi lain."
+
+        def done(payload):
+            ok, value = payload
+            if not ok:
+                self.statusBar().showMessage("Ekspor model gagal.")
+                QMessageBox.warning(self, "Ekspor model gagal", value)
+                return
+            msg = f"Ekspor model ({label}) selesai: {rec.algorithm_label}, {fmt_bytes(value)}."
+            self.statusBar().showMessage(f"{msg} → {path}")
+            QMessageBox.information(self, title, f"{msg}\n\nFile: {path}")
+
+        def error(msg):
+            self.statusBar().showMessage("Ekspor model gagal.")
+            QMessageBox.warning(self, "Ekspor model gagal", msg)
+
+        c.run_job(f"Ekspor model ({label}) ke {path} ...", job, done, error)
+
+    # ================================================================ penutupan aplikasi
+    def closeEvent(self, event):
+        """Tutup saat idle -> langsung. Saat proses berat berjalan -> konfirmasi, lalu jendela tetap
+        terlihat (UI nonaktif, status menunggu) dan tertutup sendiri setelah semua job selesai.
+        Klik tutup berikutnya selama menunggu diabaikan (tanpa dialog kedua)."""
+        if self._closing:
+            if worker.is_idle():
+                event.accept()
+            else:
+                event.ignore()
+            return
+        c = self.controller
+        if not c.busy and worker.is_idle():
+            event.accept()
+            return
+        if c.busy:
+            what = (c.busy_msg or "Proses").rstrip(". …")
+            ans = QMessageBox.question(
+                self, "Tutup aplikasi",
+                f"Proses masih berjalan:\n{what}\n\nAplikasi akan menunggu proses ini selesai lalu tertutup "
+                "sendiri (hasilnya tidak ditampilkan). Tutup setelah proses selesai?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                event.ignore()
+                return
+        event.ignore()
+        self._begin_closing()
+
+    def _begin_closing(self):
+        self._closing = True
+        self.controller.begin_closing()
+        if self.filter_dialog is not None:
+            self.filter_dialog.reject()
+        self.centralWidget().setEnabled(False)
+        self.menuBar().setEnabled(False)
+        self.statusBar().showMessage(CLOSING_MSG)
+        worker.tracker.idle.connect(self._on_worker_idle)
+        if worker.is_idle():
+            self._on_worker_idle()
+
+    def _on_worker_idle(self):
+        if self._closing:
+            QTimer.singleShot(0, self.close)
 
     def show_about(self):
         import pm4py
@@ -407,6 +536,8 @@ class MainWindow(QMainWindow):
 
     # ================================================================ indikator sibuk
     def _on_busy(self, busy: bool, msg: str):
+        if self._closing:
+            msg = CLOSING_MSG
         self._busy_msg = msg
         self.statusBar().showMessage(msg)
         self.progress.setVisible(busy)

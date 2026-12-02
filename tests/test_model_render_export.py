@@ -14,6 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pm4py
 import pytest
 
+import analyzer
 from analyzer import model_export, petri_render
 from analyzer.discovery import discover, structure_signature
 from analyzer.filters import AttributeFilter, apply_stack, stack_to_dict
@@ -167,7 +168,7 @@ def test_run_summary_schema_and_roundtrip(tmp_path):
     d = read_run_summary(path)
     assert d == json.loads(json.dumps(run_summary(r, env)))
     assert d["schema"] == "ProcessMiningAnalyzer.run_summary" and d["version"] == 1
-    assert d["app"]["name"] == "ProcessMiningAnalyzer"
+    assert d["app"] == {"name": "ProcessMiningAnalyzer", "version": analyzer.__version__}
     assert d["environment"] == {"python": "3.12.0", "pm4py": pm4py.__version__, "graphviz": "16.1.2"}
     assert "pm4py_version" not in d["run"]                       # tidak dobel dengan environment
     assert d["run"]["algorithm"] == "inductive"

@@ -686,6 +686,8 @@ class FilterDialog(QDialog):
         self.initial = list(session.filters)
         self.stack = list(filters)          # salinan; objek filter frozen -> aman dibagi
         self._row = -1
+        # callable -> teks alasan bila Apply belum boleh (mis. proses lain sedang berjalan), atau None
+        self.apply_blocker = None
 
         lay = QVBoxLayout(self)
         self.lbl_error = QLabel()
@@ -902,5 +904,11 @@ class FilterDialog(QDialog):
 
     def _on_apply(self) -> None:
         self.update_problems()
-        if not self.problems:
-            self.accept()
+        if self.problems:
+            return
+        reason = self.apply_blocker() if self.apply_blocker is not None else None
+        if reason:      # dialog tetap terbuka; editan user tidak hilang
+            self.lbl_error.setText("<b>Filter belum diterapkan.</b><br>" + html.escape(reason).replace("\n", "<br>"))
+            self.lbl_error.setVisible(True)
+            return
+        self.accept()

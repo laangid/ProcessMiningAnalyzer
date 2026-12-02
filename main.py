@@ -51,7 +51,12 @@ def main():
     force_light_theme(app)
     win = MainWindow()
     win.show()
-    sys.exit(app.exec())
+    code = app.exec()
+    # pengaman: MainWindow.closeEvent sudah menunggu semua job; jangan biarkan worker masih
+    # meng-emit sinyal saat objek Qt dihapus (RuntimeError: Signal source has been deleted)
+    from PySide6.QtCore import QThreadPool
+    QThreadPool.globalInstance().waitForDone()
+    sys.exit(code)
 
 
 if __name__ == "__main__":
