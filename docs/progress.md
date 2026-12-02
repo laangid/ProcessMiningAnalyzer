@@ -87,3 +87,47 @@
 - README bagian Tahap 1 (alur demo, struktur folder) masih usang; perlu dirapikan di sesi dokumentasi.
 
 **Langkah berikutnya:** A2 (filter stack + Apply, regression §8 lewat filter, hapus loader lama, `overview.py`, `result.py`).
+
+## Sesi A2a-1 — 2026-12-02
+**Scope:** langkah 1–6 brief A2a (dipotong di langkah 6; GUI filter/dialog/README resep → A2a-2): model filter + stack + JSON, filter Attribute/Endpoints/Follower, resep + `inspect_log.py --filters`, test silang, verifikasi BPIC17, hapus kode per soal.
+
+**Perubahan:**
+- `CLAUDE.md` versi pemilik repo di-commit (langkah 1).
+- `analyzer/filters.py` (baru): kelas dasar `LogFilter` (level dari mode, `describe/label`, `problems` = pemblokir, `notes` = info, `apply`), `apply_stack` (rincian per langkah: case/event/waktu/catatan), JSON skema `ProcessMiningAnalyzer.filter_stack` v1 (nilai skalar JSON apa adanya, `null` = "(kosong)", `{"$datetime": ISO}`; round-trip lossless). `AttributeFilter`, `EndpointsFilter` (kolom apa pun kecuali timestamp), `FollowerFilter` (4 mode, syarat sama/beda; "beda" dengan trik p1/p2).
+- **Nilai dicocokkan persis (case-sensitive, tipe ikut menentukan: "20" ≠ 20)**, berbeda dengan `resolve_activity` Tahap 1 yang mengabaikan huruf besar/kecil. Resep memakai ejaan log (`W_Assess potential fraud`).
+- `analyzer/session.py`: `set_filters` (FilterError → log aktif tidak berubah), `commit_filters(..., base_revision)` menolak hasil revision lama, `last_apply`, `filter_description()` + label level. `mapping._empty_mask` → `empty_mask` (publik).
+- Jalur PM4Py vs pandas (benchmark BPIC17, terbaik dari 3; semua **identik**): Attribute mandatory/forbidden PM4Py 0,08–0,17 s vs pandas 0,14–0,24 s → **PM4Py** (kecuali "(kosong)" dipilih → pandas). Keep selected PM4Py 0,13 vs pandas 0,11; Endpoints PM4Py 0,18–0,23 vs pandas 0,14–0,19 → **pandas**. Follower tanpa syarat PM4Py 0,18–0,93 vs pandas 0,06–0,28 → **pandas**; dengan syarat 0,19–0,56 s. PM4Py jadi pembanding di test.
+- `docs/resep/*.json` (7 resep), `scripts/inspect_log.py --filters FILE` (bisa digabung `--stats`/`--export`).
+- Dihapus: `exercises.py`, `overview.py`, `result.py`, `load_xes`/`prepare_dataframe`/`EventLogData`, primitif `core.py` khusus soal (tersisa `case_durations`), `test_exercises.py`, test silang sementara.
+- Test baru: `tests/filter_fixtures.py` (fixture in-memory + log acak + oracle brute-force), `test_filter_stack.py`, `test_filter_attribute_endpoints.py`, `test_filter_follower.py`, `test_recipes.py` (angka terkunci), `test_gui_smoke.py` (offscreen).
+
+**Hasil test:** sebelum hapus (langkah 5): 281 passed, termasuk test silang resep vs `exercises.py` (case ID + mean durasi + % 11.22) di log sintetis dan 12 log acak bernama aktivitas BPIC17. Akhir sesi: `python -m pytest -v` → **249 passed**, 0 failed. `data/synthetic_edge_cases.xes` tidak berubah.
+
+**Hasil di data asli (BPIC17, `inspect_log.py --filters docs/resep/<x>.json`, parse ±45 s):**
+| Resep | Hasil | Target §8 | Waktu terapkan |
+|---|---|---|---|
+| 11_7_AB | 31.509 case, mean 21,90 hari | 31.509; 21,90 | 0,00 s |
+| 11_7_C | 17.228 case, 18,13 hari | 17.228; 18,13 | 0,47 s |
+| 11_7_D | 3.720 case, 16,88 hari | 3.720; 16,88 | 0,26 s |
+| 11_7_E | 4.436 case, 23,51 hari | 4.436; 23,51 | 0,36 s |
+| 11_15 | 13 case (keep selected 0,31 s + follower 0,19 s) | 13 | 0,60 s |
+| 11_18 | 3 case (follower + resource sama 0,52 s) | 3 | 0,94 s |
+| 11_22 | 902 case (2,86%) | 902; 2,86% | 0,43 s |
+Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
+
+**Checklist uji manual GUI** (`python main.py`; memastikan penghapusan kode tidak merusak app):
+1. Lakukan: jalankan `python main.py`. Cek: jendela terbuka tanpa error di terminal; bar filter "Belum ada log", tombol **Filter...** nonaktif.
+2. Lakukan: Import → **Buka file XES...** → `data/synthetic_edge_cases.xes` → **Gunakan mapping**. Cek: bar filter "synthetic_edge_cases.xes · 11 dari 11 case (100,00%) · 44 event", "Filter: belum ada".
+3. Lakukan: tab **Statistics** → klik **Global**, **Activity**, **Resource**, **Attribute** (pilih `lifecycle:transition`). Cek: Global Case 11, Event 44, Varian 9, rata-rata 5,64 hari; Activity/Resource/Attribute menampilkan tabel tanpa error.
+4. Lakukan: tab **Cases** → klik varian 1, lalu satu case. Cek: daftar case dan detail trace tampil.
+5. Lakukan: **Ekspor CSV ▾** → **Daftar case...** → simpan. Cek: dialog "Ekspor daftar case selesai: 11 baris".
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- `CLAUDE.md` di disk awalnya belum memuat perjelasan §8; sempat saya tulis sendiri, lalu diganti versi pemilik repo setelah tersimpan (commit langkah 1 di-amend, belum pernah di-push).
+- Nilai `True` cocok dengan `1` di pandas `isin` (bool vs int); kasus langka, dibiarkan.
+- Follower hanya atas aktivitas (seperti Disco); syarat atribut boleh kolom apa pun kecuali case ID & timestamp.
+- Endpoints "semua nilai" di kedua sisi valid tetapi diberi catatan (tidak membuang case).
+- README: struktur folder & tabel Tahap 1 masih menyebut `exercises.py`/`overview.py`/`result.py` (sudah dihapus) → dirapikan di sesi E; bagian resep di A2a-2.
+- Belum ada Apply di background: `commit_filters` sudah siap; perilaku Apply vs Import diputuskan di brief A2a-2.
+
+**Langkah berikutnya:** A2a-2 (bar filter + Apply background + 0 case di view, dialog Filter…, README resep, checklist GUI lengkap).
