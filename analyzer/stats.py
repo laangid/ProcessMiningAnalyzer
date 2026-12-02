@@ -249,7 +249,7 @@ class LogStats:
         return self.cases[self.cases["variant"] == variant]
 
 
-def _segments(case_values: np.ndarray):
+def case_segments(case_values: np.ndarray):
     """Batas baris per case. Kalau tidak kontigu, baris diurutkan stabil per case lebih dulu."""
     n = len(case_values)
     if n == 0:
@@ -268,15 +268,23 @@ def _segments(case_values: np.ndarray):
     return starts.astype(np.int64), stops.astype(np.int64), order
 
 
-def compute_variants(df: pd.DataFrame, starts, stops, order):
-    """Varian per segmen case. Hasil: (tabel varian, nomor varian per segmen)."""
+def variant_keys(df: pd.DataFrame, starts, stops, order):
+    """Definisi varian (satu-satunya; dipakai Cases/Statistics dan filter Variation):
+    urutan aktivitas per segmen case, urutan event = urutan baris log.
+    Hasil: (kode varian per segmen, kunci unik per kode, nama aktivitas per kode aktivitas)."""
     act_codes, act_names = pd.factorize(df[ACT_COL].to_numpy())
     act_codes = act_codes.astype(np.int32)
     if order is not None:
         act_codes = act_codes[order]
     keys = [act_codes[a:b].tobytes() for a, b in zip(starts, stops)]
     key_codes, uniq_keys = pd.factorize(pd.Series(keys, dtype=object))
-    n_cases = len(keys)
+    return key_codes, uniq_keys, act_names
+
+
+def compute_variants(df: pd.DataFrame, starts, stops, order):
+    """Varian per segmen case. Hasil: (tabel varian, nomor varian per segmen)."""
+    key_codes, uniq_keys, act_names = variant_keys(df, starts, stops, order)
+    n_cases = len(key_codes)
     counts = np.bincount(key_codes, minlength=len(uniq_keys)) if n_cases else np.array([], dtype=np.int64)
     names = list(act_names)
     seqs = [tuple(names[c] for c in np.frombuffer(k, dtype=np.int32)) for k in uniq_keys]
@@ -299,7 +307,7 @@ def compute_log_stats(df: pd.DataFrame, resource_mapped: bool, revision: int = 0
     t0 = time.perf_counter()
 
     case_values = df[CASE_COL].to_numpy()
-    starts, stops, order = _segments(case_values)
+    starts, stops, order = case_segments(case_values)
     seg_case = (case_values if order is None else case_values[order])[starts] if len(starts) else case_values[:0]
     variants, seg_variant = compute_variants(df, starts, stops, order)
 

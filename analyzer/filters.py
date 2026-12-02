@@ -34,7 +34,7 @@ from typing import Callable, ClassVar
 import numpy as np
 import pandas as pd
 
-from .formatting import fmt_int, fmt_value
+from .formatting import fmt_dec, fmt_int, fmt_value
 from .loader import ACT_COL, CASE_COL, TIME_COL
 from .mapping import empty_mask, user_columns
 
@@ -953,3 +953,202 @@ class CaseSubsetFilter(LogFilter):
         where = cls.TITLE
         _check_keys(params, {"n"}, where=where)
         return cls(mode=mode, n=_check_int(params["n"], where, "n"))
+
+
+# ================================================================ helper rentang min–max
+def _is_number(x) -> bool:
+    return isinstance(x, (int, float, np.integer, np.floating)) and not isinstance(x, (bool, np.bool_))
+
+
+def _range_problems(lo, hi, integer: bool, what: str) -> list:
+    """Validasi rentang [lo, hi] inklusif; hi None = tanpa batas."""
+    out = []
+    kind = "bilangan bulat" if integer else "angka"
+    for name, v, optional in (("Minimum", lo, False), ("Maksimum", hi, True)):
+        if v is None:
+            if not optional:
+                out.append(f"{name} {what} belum diisi.")
+            continue
+        ok = (_is_number(v) and not isinstance(v, (float, np.floating))) if integer else _is_number(v)
+        if not ok:
+            out.append(f"{name} {what} harus {kind}.")
+        elif not math.isfinite(float(v)):
+            out.append(f"{name} {what} harus berhingga (kosongkan maksimum untuk tanpa batas).")
+        elif v < 0:
+            out.append(f"{name} {what} tidak boleh negatif.")
+    if not out and hi is not None and lo > hi:
+        out.append(f"Minimum {what} lebih besar dari maksimum.")
+    return out
+
+
+def _range_mask(x: np.ndarray, lo, hi) -> np.ndarray:
+    keep = x >= lo
+    if hi is not None:
+        keep &= x <= hi
+    return keep
+
+
+def _range_param(params: dict, where: str, integer: bool) -> tuple:
+    _check_keys(params, {"min", "max"}, where=where)
+    out = []
+    for k in ("min", "max"):
+        v = params[k]
+        if v is None and k == "max":
+            out.append(None)
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or (integer and not isinstance(v, int)):
+            kind = "bilangan bulat" if integer else "angka"
+            raise FilterError(f"{where}: '{k}' harus {kind}" + (" atau null." if k == "max" else "."))
+        out.append(v)
+    return tuple(out)
+
+
+SECONDS_PER = (("hari", 86400), ("jam", 3600), ("menit", 60))
+
+
+def duration_text(seconds) -> str:
+    """Durasi (detik) dalam satuan terbesar yang pas (hari/jam/menit), selain itu hari 2 desimal."""
+    if seconds is None:
+        return "tanpa batas"
+    s = float(seconds)
+    if s == 0:
+        return "0 detik"
+    for unit, k in SECONDS_PER:
+        if s % k == 0:
+            return f"{fmt_int(int(s // k))} {unit}"
+    if s % 1 == 0:
+        return f"{fmt_int(int(s))} detik"
+    return f"{fmt_dec(s / 86400)} hari"
+
+
+def _bound_text(v, fmt) -> str:
+    return "tanpa batas" if v is None else fmt(v)
+
+
+# ================================================================ Variation
+def case_variant_sizes(df: pd.DataFrame) -> tuple:
+    """(kode case per baris, jumlah case di varian tiap kode case).
+
+    Varian memakai definisi yang sama dengan Cases (stats.variant_keys): urutan aktivitas
+    per case menurut urutan baris log input filter.
+    """
+    from .stats import case_segments, variant_keys
+    codes = case_codes(df)
+    case_values = df[CASE_COL].to_numpy()
+    starts, stops, order = case_segments(case_values)
+    key_codes, _uniq, _names = variant_keys(df, starts, stops, order)
+    counts = np.bincount(key_codes) if len(key_codes) else np.zeros(0, dtype=np.int64)
+    seg_rows = starts if order is None else order[starts]
+    sizes = np.zeros(len(starts), dtype=np.int64)
+    sizes[codes[seg_rows]] = counts[key_codes]
+    return codes, sizes
+
+
+@register
+@dataclass(frozen=True)
+class VariationFilter(LogFilter):
+    """Variation [level case]: pertahankan case yang variannya punya jumlah case dalam
+    [min, max] (inklusif; max None = tanpa batas). Varian dihitung dari log input filter
+    dengan definisi yang sama dengan Cases. Bukan memilih varian tertentu (itu Attribute).
+    Implementasi NumPy; PM4Py (get_variants) hanya pembanding di test pada log tanpa
+    timestamp kembar (urutan event dengan timestamp kembar bisa berbeda di PM4Py).
+    """
+    TYPE: ClassVar[str] = "variation"
+    TITLE: ClassVar[str] = "Variation"
+    MODES: ClassVar[dict] = {"cases_per_variant": "jumlah case per varian"}
+
+    min: int | None = 1
+    max: int | None = None
+
+    def describe(self) -> str:
+        return (f"Variation · jumlah case per varian {_bound_text(self.min, fmt_int)} – "
+                f"{_bound_text(self.max, fmt_int)}")
+
+    def problems(self, df):
+        return super().problems(df) + _range_problems(self.min, self.max, True, "jumlah case per varian")
+
+    def notes(self, df):
+        if not len(df) or self.problems(df):
+            return []
+        _codes, sizes = case_variant_sizes(df)
+        if _range_mask(sizes, self.min, self.max).all():
+            return [f"Semua varian di log input filter ini ({fmt_int(len(np.unique(sizes)))} ukuran varian, "
+                    f"maks {fmt_int(int(sizes.max()))} case per varian) ada di rentang: tidak membuang case."]
+        return []
+
+    def apply(self, df):
+        if not len(df):
+            return df
+        codes, sizes = case_variant_sizes(df)
+        return df[rows_of_cases(codes, _range_mask(sizes, self.min, self.max))]
+
+    def params(self):
+        return {"min": self.min, "max": self.max}
+
+    @classmethod
+    def from_params(cls, mode, params):
+        lo, hi = _range_param(params, cls.TITLE, integer=True)
+        return cls(mode=mode, min=lo, max=hi)
+
+
+# ================================================================ Performance
+@register
+@dataclass(frozen=True)
+class PerformanceFilter(LogFilter):
+    """Performance [level case] atas log input filter, rentang [min, max] inklusif
+    (max None = tanpa batas):
+    duration : durasi case = timestamp event terakhir - pertama, dalam DETIK
+    events   : jumlah event per case
+    Tanpa utilization/active/waiting time. Implementasi NumPy; PM4Py
+    (filter_case_performance, filter_case_size) jadi pembanding di test.
+    """
+    TYPE: ClassVar[str] = "performance"
+    TITLE: ClassVar[str] = "Performance"
+    MODES: ClassVar[dict] = {"duration": "durasi case", "events": "jumlah event per case"}
+
+    min: float | int | None = 0
+    max: float | int | None = None
+
+    def _fmt(self, v) -> str:
+        return duration_text(v) if self.mode == "duration" else fmt_int(v)
+
+    def describe(self) -> str:
+        return f"Performance · {self.mode_label} {_bound_text(self.min, self._fmt)} – {_bound_text(self.max, self._fmt)}"
+
+    def problems(self, df):
+        out = super().problems(df)
+        if out:
+            return out
+        what = "durasi (detik)" if self.mode == "duration" else "jumlah event"
+        return _range_problems(self.min, self.max, self.mode == "events", what)
+
+    def case_values(self, df) -> tuple:
+        if self.mode == "duration":
+            codes, s, e = case_time_bounds(df)
+            return codes, (e - s) / 1e9
+        codes = case_codes(df)
+        return codes, np.bincount(codes)
+
+    def notes(self, df):
+        if not len(df) or self.problems(df):
+            return []
+        _codes, x = self.case_values(df)
+        if _range_mask(x, self.min, self.max).all():
+            lo, hi = x.min(), x.max()
+            return [f"Semua case di log input filter ini ({self._fmt(lo)} – {self._fmt(hi)}) ada di rentang: "
+                    "tidak membuang case."]
+        return []
+
+    def apply(self, df):
+        if not len(df):
+            return df
+        codes, x = self.case_values(df)
+        return df[rows_of_cases(codes, _range_mask(x, self.min, self.max))]
+
+    def params(self):
+        return {"min": self.min, "max": self.max}
+
+    @classmethod
+    def from_params(cls, mode, params):
+        lo, hi = _range_param(params, cls.TITLE, integer=(mode == "events"))
+        return cls(mode=mode, min=lo, max=hi)
