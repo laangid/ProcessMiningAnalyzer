@@ -8,6 +8,7 @@ Pemakaian:
     python scripts/inspect_log.py <path.xes[.gz]> [--case KOL] [--activity KOL]
                                   [--timestamp KOL] [--resource KOL]
                                   [--filters FILE] [--stats] [--export DIR]
+                                  [--export-xes FILE]
 Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
 "--resource none" memaksa resource tidak dipetakan.
 --filters FILE: terapkan filter stack dari file JSON (format analyzer.filters, mis.
@@ -17,6 +18,9 @@ Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
                 10 resource teratas (atau status "tidak tersedia").
 --export DIR  : tulis CSV daftar case, daftar varian, dan log aktif ke DIR
                 (fungsi ekspor yang sama dengan GUI).
+--export-xes FILE: tulis log aktif (setelah --filters bila ada) ke FILE .xes / .xes.gz
+                (analyzer.xes_export, fungsi yang sama dengan GUI); cetak waktu dan ukuran.
+Jumlah atribut level log dicetak; atribut pma:* (dari ekspor XES aplikasi ini) dicetak isinya.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ from analyzer.loader import LogValidationError, read_xes_raw  # noqa: E402
 from analyzer.mapping import MappingError, auto_mapping  # noqa: E402
 from analyzer.session import LogSession  # noqa: E402
 from analyzer.stats import Unavailable, ValueStats, compute_log_stats, global_rows, variant_text  # noqa: E402
+from analyzer.xes_export import export_xes  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -51,6 +56,7 @@ def main(argv=None) -> int:
     p.add_argument("--filters", metavar="FILE", help="terapkan filter stack dari file JSON")
     p.add_argument("--stats", action="store_true", help="cetak statistik log aktif")
     p.add_argument("--export", metavar="DIR", help="tulis ketiga CSV ke folder DIR")
+    p.add_argument("--export-xes", metavar="FILE", help="tulis log aktif ke FILE .xes / .xes.gz")
     args = p.parse_args(argv)
 
     stack = None
@@ -73,6 +79,14 @@ def main(argv=None) -> int:
         overrides["resource"] = None
     mapping = replace(mapping, **overrides)
     print("Mapping       :", mapping.describe())
+    if raw.log_attr_warning:
+        print("PERINGATAN    :", raw.log_attr_warning)
+    print(f"Atribut log   : {fmt_int(len(raw.log_attributes))} atribut level log "
+          f"(dibaca dalam {fmt_seconds(raw.log_attr_seconds, 3)})")
+    for key, value in raw.log_attributes.items():
+        if key.startswith("pma:"):
+            text = str(value)
+            print(f"  {key} = {text if len(text) <= 300 else text[:300] + '...'}")
 
     session = LogSession()
     t0 = time.perf_counter()
@@ -113,6 +127,18 @@ def main(argv=None) -> int:
               "(event terakhir - pertama, log aktif)")
     print(f"Filter        : {session.filter_status().text()}")
     print(f"Waktu         : parse {fmt_seconds(raw.parse_seconds)}, normalisasi {fmt_seconds(t_norm)}")
+
+    if args.export_xes:
+        print()
+        print("== Ekspor XES ==")
+        if not len(session.active):
+            print(EMPTY_LOG_MESSAGE)
+        else:
+            res = export_xes(session.active, args.export_xes, filters=session.filters, source=raw.filename)
+            print(f"Log aktif     : {fmt_int(res.n_cases)} case, {fmt_int(res.n_events)} event, "
+                  f"{fmt_seconds(res.seconds)}, {fmt_int(res.size_bytes)} byte -> {res.path}")
+            for w in res.warnings:
+                print("  PERINGATAN:", w)
 
     if not (args.stats or args.export):
         return 0
