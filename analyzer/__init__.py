@@ -1,12 +1,14 @@
 """Mesin analisis ProcessMiningAnalyzer (logika tanpa GUI).
 
 Modul:
-- loader    : impor XES via PM4Py + validasi atribut + normalisasi urutan event
-- core      : fungsi primitif bersama (durasi, contains, endpoint, complete, eventually follows)
-- result    : format hasil analisis standar (AnalysisResult)
-- overview  : statistik dasar event log (F02)
-- exercises : Exercise 11.7 A-E, 11.15, 11.18, 11.22 (referensi regression, bukan fitur app)
-- export    : ekspor CSV
+- loader     : parse XES via PM4Py (RawLog) + konstanta nama kolom standar
+- mapping    : mapping kolom + normalisasi (NormalizedLog)
+- session    : objek state pusat LogSession (log, mapping, filter stack, log aktif, revision)
+- filters    : filter generik ala Disco (Attribute, Endpoints, Follower), filter stack, JSON
+- core       : primitif bersama (durasi case)
+- stats      : statistik log aktif (Global, Activity, Resource, Attribute, varian, case)
+- export     : ekspor CSV
+- formatting : format angka/waktu gaya Indonesia untuk UI
 """
 
 __version__ = "1.0.0"
