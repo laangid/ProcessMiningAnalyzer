@@ -401,6 +401,47 @@ class RevisionCache:
         return self.attributes.get(column) if self.revision == current_revision else None
 
 
+# ================================================================ profil log (editor filter)
+@dataclass(frozen=True)
+class LogProfile:
+    """Info log untuk editor filter (dihitung atas log TERNORMALISASI, seperti Disco).
+
+    Definisi sama dengan filter: durasi case = event terakhir - pertama (detik, seperti
+    PerformanceFilter), jumlah event per case, varian = definisi Cases (variant_keys).
+    """
+    n_cases: int
+    n_events: int
+    start: pd.Timestamp | None
+    end: pd.Timestamp | None
+    dur_min: float | None          # detik
+    dur_max: float | None
+    ev_min: int | None
+    ev_max: int | None
+    n_variants: int
+    max_cases_per_variant: int | None
+
+
+def log_profile(df: pd.DataFrame) -> LogProfile:
+    """Rentang waktu, min/maks durasi case, min/maks event per case, jumlah varian, dan
+    case terbanyak per varian. Memakai helper yang sama dengan filter Timeframe/Performance
+    (filters.case_time_bounds) dan Variation (case_segments + variant_keys)."""
+    from .filters import case_time_bounds
+    if df is None or not len(df):
+        return LogProfile(0, 0, None, None, None, None, None, None, 0, None)
+    codes, s, e = case_time_bounds(df)
+    dur = (e - s) / 1e9
+    ev = np.bincount(codes)
+    starts, stops, order = case_segments(df[CASE_COL].to_numpy())
+    key_codes, uniq, _names = variant_keys(df, starts, stops, order)
+    counts = np.bincount(key_codes)
+    return LogProfile(
+        n_cases=len(s), n_events=len(df),
+        start=pd.Timestamp(int(s.min()), tz="UTC"), end=pd.Timestamp(int(e.max()), tz="UTC"),
+        dur_min=float(dur.min()), dur_max=float(dur.max()),
+        ev_min=int(ev.min()), ev_max=int(ev.max()),
+        n_variants=len(uniq), max_cases_per_variant=int(counts.max()))
+
+
 # ================================================================ teks tampilan
 def global_rows(g: GlobalStats) -> list:
     """Baris (label, teks) halaman Global; dipakai Statistics view dan scripts/inspect_log.py."""

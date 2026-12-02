@@ -1,4 +1,5 @@
-"""Dialog "Filter…": merakit filter stack (Attribute / Endpoints / Follower) ala Disco.
+"""Dialog "Filter…": merakit filter stack ala Disco (Attribute, Endpoints, Follower, Timeframe,
+Variation, Performance, Case subset).
 
 Tata letak:
   kiri   : daftar filter stack (urutan = urutan penerapan, atas → bawah) dengan label
@@ -15,25 +16,36 @@ validasi di GUI). Batal membuang salinan; log aktif baru berubah setelah Apply
 (SessionController.apply_filters, di background).
 
 Daftar nilai di pemilih diambil dari log TERNORMALISASI (sebelum filter apa pun), seperti
-Disco, lewat ValueCatalogStore.
+Disco, lewat ValueCatalogStore. Info log untuk editor Timeframe/Variation/Performance/Case
+subset (rentang waktu, min/maks, varian) juga dari log ternormalisasi, lewat LogProfileStore
+(background + cache); selama dihitung editor menampilkan "Menghitung info log…" tetapi tetap
+bisa diisi.
 """
 
 from __future__ import annotations
 
 import html
+import math
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QGroupBox, QHBoxLayout,
-                               QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QRadioButton, QSplitter,
-                               QStackedWidget, QVBoxLayout, QWidget)
+import numpy as np
+import pandas as pd
+from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer, QTimeZone, Signal
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDoubleSpinBox,
+                               QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
+                               QPushButton, QRadioButton, QSpinBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from analyzer.filters import AttributeFilter, EndpointsFilter, FollowerFilter, filterable_columns, stack_problems
+from analyzer.filters import (AttributeFilter, CaseSubsetFilter, EndpointsFilter, FollowerFilter, PerformanceFilter,
+                              TimeframeFilter, VariationFilter, filterable_columns, stack_problems, ts_text)
+from analyzer.formatting import fmt_dec, fmt_int
 from analyzer.loader import ACT_COL, CASE_COL
 
+from .log_profile_store import LogProfileStore
 from .value_picker import ValueCatalogStore, ValuePicker
 
 NOTES_DEBOUNCE_MS = 300
-FILTER_TYPES = [("attribute", "Attribute"), ("endpoints", "Endpoints"), ("follower", "Follower")]
+FILTER_TYPES = [("attribute", "Attribute"), ("endpoints", "Endpoints"), ("follower", "Follower"),
+                ("timeframe", "Timeframe"), ("variation", "Variation"), ("performance", "Performance"),
+                ("case_subset", "Case subset")]
 
 
 def _hint(text: str) -> QLabel:
@@ -265,21 +277,408 @@ class FollowerEditor(FilterEditor):
                               relation=("different" if self.rb_diff.isChecked() else "same") if cond else None)
 
 
-def default_filter(kind: str):
-    """Filter baru dari tombol Tambah ▾ (belum lengkap kecuali Endpoints, yang memberi catatan)."""
+# ================================================================ editor berbasis info log
+MAX_INT_SPIN = 2_147_483_647
+MAX_DOUBLE_SPIN = 1e12
+PROFILE_PENDING = "Menghitung info log…"
+TIMEFRAME_LABELS = {
+    "contained": "contained: case seluruhnya di dalam rentang",
+    "intersecting": "intersecting: rentang case beririsan dengan rentang filter",
+    "started": "started: case dimulai (event pertama) di dalam rentang",
+    "completed": "completed: case selesai (event terakhir) di dalam rentang",
+}
+# satuan durasi: (label, detik per satuan, desimal). Resolusi < 1 detik, jadi nilai detik bulat
+# apa pun kembali utuh setelah ditampilkan lalu dibulatkan ke detik terdekat.
+DURATION_UNITS = [("menit", 60, 2), ("jam", 3600, 4), ("hari", 86400, 5)]
+UTC_TZ = QTimeZone.utc()
+DT_FORMAT = "yyyy-MM-dd HH:mm:ss.zzz"
+DT_UNSET = QDateTime(QDate(1900, 1, 1), QTime(0, 0), UTC_TZ)   # nilai minimum = "(belum diisi)"
+
+
+def ts_floor_ms(ts) -> pd.Timestamp | None:
+    return None if ts is None else pd.Timestamp(ts).floor("ms")
+
+
+def ts_ceil_ms(ts) -> pd.Timestamp | None:
+    return None if ts is None else pd.Timestamp(ts).ceil("ms")
+
+
+def default_timeframe_range(profile) -> tuple:
+    """Rentang default editor Timeframe: rentang log ternormalisasi, awal dibulatkan ke bawah
+    dan akhir ke atas (milidetik). (None, None) bila profil belum ada."""
+    if profile is None or profile.start is None:
+        return None, None
+    return ts_floor_ms(profile.start), ts_ceil_ms(profile.end)
+
+
+def to_qdatetime(ts) -> QDateTime:
+    if ts is None:
+        return DT_UNSET
+    t = pd.Timestamp(ts)
+    t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    ms = t.value // 1_000_000          # floor ke milidetik
+    return QDateTime.fromMSecsSinceEpoch(int(ms), UTC_TZ)
+
+
+def from_qdatetime(dt: QDateTime) -> pd.Timestamp | None:
+    ms = dt.toMSecsSinceEpoch()
+    if ms <= DT_UNSET.toMSecsSinceEpoch():
+        return None
+    return pd.Timestamp(ms, unit="ms", tz="UTC")
+
+
+def seconds_from_display(value: float, factor: int) -> int:
+    """Nilai tampilan (dalam satuan) -> detik bulat terdekat (setengah dibulatkan ke atas)."""
+    return int(math.floor(value * factor + 0.5))
+
+
+def best_duration_unit(*seconds) -> int:
+    """Indeks satuan terbesar yang membagi habis semua nilai (None/0 diabaikan); selain itu hari."""
+    vals = [float(s) for s in seconds if s]
+    for i in range(len(DURATION_UNITS) - 1, -1, -1):
+        k = DURATION_UNITS[i][1]
+        if all(v % k == 0 for v in vals):
+            return i
+    return len(DURATION_UNITS) - 1
+
+
+def _int_spin() -> QSpinBox:
+    sb = QSpinBox()
+    sb.setRange(0, MAX_INT_SPIN)
+    sb.setGroupSeparatorShown(True)
+    sb.setMinimumWidth(160)
+    return sb
+
+
+class ProfileEditor(FilterEditor):
+    """Editor yang menampilkan info log dari LogProfileStore (bukan ValueCatalogStore)."""
+
+    def __init__(self, profiles, df, parent=None):
+        super().__init__(profiles, df, parent)
+        self.profiles = profiles
+        self.lbl_info = _hint(PROFILE_PENDING)
+        if profiles is not None:
+            profiles.ready.connect(self.refresh_info)
+            profiles.failed.connect(lambda msg: self.lbl_info.setText(f"Info log gagal dihitung: {msg}"))
+
+    def profile(self):
+        return self.profiles.get() if self.profiles is not None else None
+
+    def refresh_info(self) -> None:
+        p = self.profile()
+        self.lbl_info.setText(PROFILE_PENDING if p is None else self.info_text(p))
+
+    def info_text(self, p) -> str:
+        raise NotImplementedError
+
+    def showEvent(self, event):  # noqa: N802 - Qt
+        super().showEvent(event)
+        if self.profiles is not None and self.profile() is None:
+            self.profiles.request()
+        self.refresh_info()
+
+
+class TimeframeEditor(ProfileEditor):
+    def __init__(self, profiles, df, parent=None):
+        super().__init__(profiles, df, parent)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("<b>Timeframe</b>"))
+        form = QFormLayout()
+        self.cb_mode = QComboBox()
+        for mode, label in TIMEFRAME_LABELS.items():
+            self.cb_mode.addItem(f"{label} {TimeframeFilter(mode=mode).level_label}", mode)
+        form.addRow("Mode:", self.cb_mode)
+        self.dt = {}
+        for side, title in (("start", "Batas awal (UTC):"), ("end", "Batas akhir (UTC):")):
+            ed = QDateTimeEdit()
+            ed.setTimeZone(UTC_TZ)
+            ed.setDisplayFormat(DT_FORMAT)
+            ed.setCalendarPopup(True)
+            ed.setMinimumDateTime(DT_UNSET)
+            ed.setSpecialValueText("(belum diisi)")
+            ed.setMinimumWidth(220)
+            ed.dateTimeChanged.connect(self._emit)
+            row = QHBoxLayout()
+            row.addWidget(ed)
+            row.addWidget(QLabel("UTC"))
+            row.addStretch(1)
+            form.addRow(title, row)
+            self.dt[side] = ed
+        self.btn_reset = QPushButton("Reset ke rentang log")
+        self.btn_reset.clicked.connect(self.reset_to_log_range)
+        form.addRow("", self.btn_reset)
+        lay.addLayout(form)
+        lay.addWidget(self.lbl_info)
+        lay.addWidget(_hint("Batas inklusif di kedua ujung, presisi milidetik. Rentang case = timestamp event "
+                            "pertama sampai terakhir di log input filter ini. Case utuh dipertahankan/dibuang "
+                            "(tanpa trim)."))
+        lay.addStretch(1)
+        self.cb_mode.currentIndexChanged.connect(self._emit)
+
+    def info_text(self, p) -> str:
+        if p.start is None:
+            return "Log kosong."
+        return f"Rentang log asli: {ts_text(p.start)} – {ts_text(p.end)} UTC ({fmt_int(p.n_cases)} case)."
+
+    def refresh_info(self) -> None:
+        super().refresh_info()
+        self.btn_reset.setEnabled(self.profile() is not None and self.profile().start is not None)
+
+    def reset_to_log_range(self) -> None:
+        start, end = default_timeframe_range(self.profile())
+        if start is None:
+            return
+        self._loading = True
+        self.dt["start"].setDateTime(to_qdatetime(start))
+        self.dt["end"].setDateTime(to_qdatetime(end))
+        self._loading = False
+        self._emit()
+
+    def _load(self, f: TimeframeFilter) -> None:
+        self.cb_mode.setCurrentIndex(max(self.cb_mode.findData(f.mode), 0))
+        self.dt["start"].setDateTime(to_qdatetime(f.start))
+        self.dt["end"].setDateTime(to_qdatetime(f.end))
+
+    def build(self) -> TimeframeFilter:
+        return TimeframeFilter(mode=self.cb_mode.currentData(), start=from_qdatetime(self.dt["start"].dateTime()),
+                               end=from_qdatetime(self.dt["end"].dateTime()))
+
+
+class RangeWidgets:
+    """Min + Max dengan centang 'Tanpa batas' (max None)."""
+
+    def __init__(self, make_spin):
+        self.spin_min = make_spin()
+        self.spin_max = make_spin()
+        self.chk_unlimited = QCheckBox("Tanpa batas")
+        self.max_row = QWidget()
+        ml = QHBoxLayout(self.max_row)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.addWidget(self.spin_max)
+        ml.addWidget(self.chk_unlimited)
+        ml.addStretch(1)
+        self.chk_unlimited.toggled.connect(lambda on: self.spin_max.setEnabled(not on))
+
+
+class VariationEditor(ProfileEditor):
+    def __init__(self, profiles, df, parent=None):
+        super().__init__(profiles, df, parent)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("<b>Variation</b>"))
+        form = QFormLayout()
+        form.addRow("Mode:", QLabel(f"Jumlah case per varian {VariationFilter().level_label}"))
+        self.rng = RangeWidgets(_int_spin)
+        form.addRow("Minimum:", self.rng.spin_min)
+        form.addRow("Maksimum:", self.rng.max_row)
+        lay.addLayout(form)
+        lay.addWidget(self.lbl_info)
+        lay.addWidget(_hint("Case utuh dipertahankan bila variannya (urutan aktivitas, definisi sama dengan "
+                            "tab Cases) punya jumlah case dalam rentang [min, max] (inklusif). Varian dihitung "
+                            "dari log input filter ini. Untuk memilih varian tertentu, pakai Attribute."))
+        lay.addStretch(1)
+        self.rng.spin_min.valueChanged.connect(self._emit)
+        self.rng.spin_max.valueChanged.connect(self._emit)
+        self.rng.chk_unlimited.toggled.connect(self._emit)
+
+    def info_text(self, p) -> str:
+        if not p.n_cases:
+            return "Log kosong."
+        return (f"Log asli: {fmt_int(p.n_variants)} varian, case per varian maks "
+                f"{fmt_int(p.max_cases_per_variant)}.")
+
+    def _load(self, f: VariationFilter) -> None:
+        self.rng.spin_min.setValue(int(f.min or 0))
+        unlimited = f.max is None
+        self.rng.chk_unlimited.setChecked(unlimited)
+        self.rng.spin_max.setEnabled(not unlimited)
+        if not unlimited:
+            self.rng.spin_max.setValue(int(f.max))
+        else:
+            p = self.profile()
+            self.rng.spin_max.setValue(max(int(f.min or 0), p.max_cases_per_variant or 0) if p else int(f.min or 0))
+
+    def build(self) -> VariationFilter:
+        return VariationFilter(mode="cases_per_variant", min=self.rng.spin_min.value(),
+                               max=None if self.rng.chk_unlimited.isChecked() else self.rng.spin_max.value())
+
+
+class PerformanceEditor(ProfileEditor):
+    """Durasi disimpan internal dalam DETIK (self._sec); satuan hanya mengubah tampilan,
+    jadi mengganti satuan tidak mengubah filter. Input user dibulatkan ke detik terdekat."""
+
+    def __init__(self, profiles, df, parent=None):
+        super().__init__(profiles, df, parent)
+        self._sec = {"min": 0, "max": None}
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("<b>Performance</b>"))
+        form = QFormLayout()
+        self.cb_metric = QComboBox()
+        self.cb_metric.addItem(f"Durasi case {PerformanceFilter(mode='duration').level_label}", "duration")
+        self.cb_metric.addItem(f"Jumlah event {PerformanceFilter(mode='events').level_label}", "events")
+        form.addRow("Metrik:", self.cb_metric)
+
+        def spin():
+            sb = QDoubleSpinBox()
+            sb.setRange(0, MAX_DOUBLE_SPIN)
+            sb.setGroupSeparatorShown(True)
+            sb.setMinimumWidth(160)
+            return sb
+        self.rng = RangeWidgets(spin)
+        self.cb_unit = QComboBox()
+        for label, _k, _d in DURATION_UNITS:
+            self.cb_unit.addItem(label)
+        self.lbl_unit = QLabel("Satuan:")
+        form.addRow("Minimum:", self.rng.spin_min)
+        form.addRow("Maksimum:", self.rng.max_row)
+        form.addRow(self.lbl_unit, self.cb_unit)
+        lay.addLayout(form)
+        lay.addWidget(self.lbl_info)
+        lay.addWidget(_hint("Rentang [min, max] inklusif atas log input filter ini; case utuh dipertahankan/"
+                            "dibuang. Durasi case = event terakhir − event pertama (disimpan dalam detik, "
+                            "dibulatkan ke detik terdekat)."))
+        lay.addStretch(1)
+        self.cb_metric.currentIndexChanged.connect(self._on_metric)
+        self.cb_unit.currentIndexChanged.connect(self._on_unit)
+        self.rng.spin_min.valueChanged.connect(lambda v: self._on_value("min", v))
+        self.rng.spin_max.valueChanged.connect(lambda v: self._on_value("max", v))
+        self.rng.chk_unlimited.toggled.connect(self._on_unlimited)
+
+    # ---- helper
+    def metric(self) -> str:
+        return self.cb_metric.currentData()
+
+    def factor(self) -> int:
+        return DURATION_UNITS[self.cb_unit.currentIndex()][1] if self.metric() == "duration" else 1
+
+    def _show_values(self) -> None:
+        """Tampilkan self._sec dalam metrik/satuan sekarang (tanpa memancarkan perubahan)."""
+        was = self._loading
+        self._loading = True
+        dur = self.metric() == "duration"
+        decimals = DURATION_UNITS[self.cb_unit.currentIndex()][2] if dur else 0
+        k = self.factor()
+        for key, sb in (("min", self.rng.spin_min), ("max", self.rng.spin_max)):
+            sb.setDecimals(decimals)
+            v = self._sec[key]
+            if v is None:
+                v = self._sec["min"] or 0
+            sb.setValue(float(v) / k)
+        unlimited = self._sec["max"] is None
+        self.rng.chk_unlimited.setChecked(unlimited)
+        self.rng.spin_max.setEnabled(not unlimited)
+        self.lbl_unit.setVisible(dur)
+        self.cb_unit.setVisible(dur)
+        self._loading = was
+
+    def _to_internal(self, value: float):
+        return seconds_from_display(value, self.factor()) if self.metric() == "duration" else int(round(value))
+
+    # ---- slot
+    def _on_metric(self, _idx) -> None:
+        if self._loading:
+            return
+        self._sec = {"min": 0, "max": None}       # angka tidak bermakna lintas metrik
+        self._show_values()
+        self.refresh_info()
+        self._emit()
+
+    def _on_unit(self, _idx) -> None:
+        if self._loading:
+            return
+        self._show_values()                        # filter tetap sama
+        self.refresh_info()
+
+    def _on_value(self, key: str, value: float) -> None:
+        if self._loading:
+            return
+        self._sec[key] = self._to_internal(value)
+        self._emit()
+
+    def _on_unlimited(self, on: bool) -> None:
+        if self._loading:
+            return
+        self._sec["max"] = None if on else self._to_internal(self.rng.spin_max.value())
+        self.rng.spin_max.setEnabled(not on)
+        self._emit()
+
+    def info_text(self, p) -> str:
+        if not p.n_cases:
+            return "Log kosong."
+        if self.metric() == "duration":
+            label, k, _d = DURATION_UNITS[self.cb_unit.currentIndex()]
+            return (f"Teramati di log asli: durasi case min {fmt_dec(p.dur_min / k)} {label} – "
+                    f"maks {fmt_dec(p.dur_max / k)} {label}.")
+        return f"Teramati di log asli: jumlah event per case min {fmt_int(p.ev_min)} – maks {fmt_int(p.ev_max)}."
+
+    def _load(self, f: PerformanceFilter) -> None:
+        self.cb_metric.setCurrentIndex(max(self.cb_metric.findData(f.mode), 0))
+        self._sec = {"min": f.min, "max": f.max}
+        if f.mode == "duration":
+            self.cb_unit.setCurrentIndex(best_duration_unit(f.min, f.max))
+        self._show_values()
+        self.refresh_info()
+
+    def build(self) -> PerformanceFilter:
+        return PerformanceFilter(mode=self.metric(), min=self._sec["min"], max=self._sec["max"])
+
+
+class CaseSubsetEditor(ProfileEditor):
+    def __init__(self, profiles, df, parent=None):
+        super().__init__(profiles, df, parent)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("<b>Case subset</b>"))
+        form = QFormLayout()
+        form.addRow("Mode:", QLabel(f"N case pertama menurut waktu mulai {CaseSubsetFilter().level_label}"))
+        self.spin_n = _int_spin()
+        form.addRow("N:", self.spin_n)
+        lay.addLayout(form)
+        lay.addWidget(self.lbl_info)
+        lay.addWidget(_hint("Urutan: menurut waktu mulai (event pertama di log input filter ini) naik, lalu case "
+                            "ID sebagai teks (Application_10 sebelum Application_2). Deterministik. Bukan filter "
+                            "Disco; dipakai untuk subset bila discovery di log penuh gagal."))
+        lay.addStretch(1)
+        self.spin_n.valueChanged.connect(self._emit)
+
+    def info_text(self, p) -> str:
+        return f"Log asli: {fmt_int(p.n_cases)} case."
+
+    def _load(self, f: CaseSubsetFilter) -> None:
+        self.spin_n.setValue(int(f.n) if isinstance(f.n, (int, np.integer)) and not isinstance(f.n, bool) else 0)
+
+    def build(self) -> CaseSubsetFilter:
+        return CaseSubsetFilter(mode="first_by_start", n=self.spin_n.value())
+
+
+def default_filter(kind: str, profile=None):
+    """Filter baru dari tombol Tambah ▾. Attribute/Follower/Case subset (N = 0) belum lengkap
+    (⚠); Endpoints, Variation, Performance lengkap dan memberi catatan "tidak membuang case".
+    Timeframe memakai rentang log bila info log sudah ada, selain itu batasnya belum diisi."""
     if kind == "attribute":
         return AttributeFilter(mode="keep_selected", column=ACT_COL)
     if kind == "endpoints":
         return EndpointsFilter(mode="discard_cases", column=ACT_COL, start=None, end=None)
     if kind == "follower":
         return FollowerFilter(mode="eventually")
+    if kind == "timeframe":
+        start, end = default_timeframe_range(profile)
+        return TimeframeFilter(mode="contained", start=start, end=end)
+    if kind == "variation":
+        return VariationFilter(mode="cases_per_variant", min=1, max=None)
+    if kind == "performance":
+        return PerformanceFilter(mode="duration", min=0, max=None)
+    if kind == "case_subset":
+        return CaseSubsetFilter(mode="first_by_start", n=0)
     raise ValueError(kind)
 
 
 # ================================================================ dialog
 class FilterDialog(QDialog):
-    def __init__(self, session, store: ValueCatalogStore, filters, error: str | None = None, parent=None):
+    def __init__(self, session, store: ValueCatalogStore, filters, error: str | None = None, parent=None,
+                 profiles: LogProfileStore | None = None):
         super().__init__(parent)
+        # info log (rentang/min/maks/varian); tanpa store dari pemanggil -> dihitung sinkron
+        self.profiles = profiles if profiles is not None else LogProfileStore(session, self, synchronous=True)
+        self._autofill: set = set()      # id() filter Timeframe baru yang batasnya menunggu info log
         self.setWindowTitle("Filter")
         self.resize(1180, 720)
         self.session = session
@@ -340,8 +739,14 @@ class FilterDialog(QDialog):
         self.attr_editor = AttributeEditor(store, self.df)
         self.endpoints_editor = EndpointsEditor(store, self.df)
         self.follower_editor = FollowerEditor(store, self.df)
+        self.timeframe_editor = TimeframeEditor(self.profiles, self.df)
+        self.variation_editor = VariationEditor(self.profiles, self.df)
+        self.performance_editor = PerformanceEditor(self.profiles, self.df)
+        self.case_subset_editor = CaseSubsetEditor(self.profiles, self.df)
         self.editor_of = {"attribute": self.attr_editor, "endpoints": self.endpoints_editor,
-                          "follower": self.follower_editor}
+                          "follower": self.follower_editor, "timeframe": self.timeframe_editor,
+                          "variation": self.variation_editor, "performance": self.performance_editor,
+                          "case_subset": self.case_subset_editor}
         for ed in self.editor_of.values():
             self.editors.addWidget(ed)
             ed.changed.connect(self._on_editor_changed)
@@ -373,11 +778,34 @@ class FilterDialog(QDialog):
         self._notes_timer.setInterval(NOTES_DEBOUNCE_MS)
         self._notes_timer.timeout.connect(self.update_notes)
 
+        self.profiles.ready.connect(self._on_profile_ready)
         self._rebuild_list(0 if self.stack else -1)
+        self.profiles.request()
+
+    # ---------------------------------------------------------------- info log
+    def _on_profile_ready(self) -> None:
+        """Isi batas Timeframe yang masih kosong pada filter yang DITAMBAHKAN sebelum info log
+        siap (filter hasil Muat/stack aktif tidak diubah diam-diam)."""
+        start, end = default_timeframe_range(self.profiles.get())
+        if not self._autofill or start is None:
+            self._autofill.clear()
+            return
+        changed = False
+        for i, f in enumerate(self.stack):
+            if id(f) in self._autofill and (f.start is None or f.end is None):
+                self.stack[i] = TimeframeFilter(mode=f.mode, start=f.start if f.start is not None else start,
+                                                end=f.end if f.end is not None else end)
+                changed = True
+        self._autofill.clear()
+        if changed:
+            self._rebuild_list(self.list.currentRow())
 
     # ---------------------------------------------------------------- operasi stack (salinan)
     def add_filter(self, kind: str) -> None:
-        self.stack.append(default_filter(kind))
+        f = default_filter(kind, self.profiles.get())
+        if kind == "timeframe" and f.start is None:
+            self._autofill.add(id(f))
+        self.stack.append(f)
         self._rebuild_list(len(self.stack) - 1)
 
     def remove_current(self) -> None:
@@ -419,8 +847,9 @@ class FilterDialog(QDialog):
     def _on_row(self, row: int) -> None:
         self._row = row
         if not 0 <= row < len(self.stack):
-            self.empty_page.setText("Belum ada filter. Klik Tambah ▾ untuk menambah Attribute, Endpoints, "
-                                    "atau Follower." if not self.stack else "Pilih filter di daftar kiri.")
+            self.empty_page.setText("Belum ada filter. Klik Tambah ▾ untuk menambah Attribute, Endpoints, Follower, "
+                                    "Timeframe, Variation, Performance, atau Case subset."
+                                    if not self.stack else "Pilih filter di daftar kiri.")
             self.editors.setCurrentWidget(self.empty_page)
         else:
             ed = self.editor_of[self.stack[row].TYPE]
@@ -438,6 +867,10 @@ class FilterDialog(QDialog):
         r = self._row
         if not 0 <= r < len(self.stack) or self.editors.currentWidget() is not self.editor_of.get(f.TYPE):
             return
+        old = self.stack[r]
+        if id(old) in self._autofill:
+            self._autofill.discard(id(old))
+            self._autofill.add(id(f))
         self.stack[r] = f
         item = self.list.item(r)
         item.setText(self._item_text(r, f))

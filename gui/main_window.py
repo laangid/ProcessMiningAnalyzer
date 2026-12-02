@@ -29,6 +29,7 @@ from .cases_view import CasesView
 from .filter_bar import FilterBar
 from .filter_dialog import FilterDialog
 from .import_view import ImportView
+from .log_profile_store import LogProfileStore
 from .placeholder import PlaceholderPage
 from .session import SessionController
 from .stats_controller import StatsController
@@ -49,6 +50,7 @@ class MainWindow(QMainWindow):
         self._export_dir = ""
         self.stats = StatsController(self.controller, self)
         self.value_store = ValueCatalogStore(self.controller.session, self)   # nilai untuk dialog Filter…
+        self.profile_store = LogProfileStore(self.controller.session, self)   # info log untuk editor filter
         self.filter_dialog: FilterDialog | None = None
 
         # ---- tab bar + bar filter + halaman
@@ -211,7 +213,7 @@ class MainWindow(QMainWindow):
         if c.busy or not c.session.has_log or (self.filter_dialog is not None and self.filter_dialog.isVisible()):
             return None
         dlg = FilterDialog(c.session, self.value_store, c.session.filters if filters is None else filters,
-                           error, self)
+                           error, self, profiles=self.profile_store)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.accepted.connect(lambda d=dlg: self._on_filter_dialog_accepted(d))
         dlg.finished.connect(lambda _r, d=dlg: self._forget_dialog(d))
