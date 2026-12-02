@@ -9,6 +9,8 @@ Modul:
 - stats      : statistik log aktif (Global, Activity, Resource, Attribute, varian, case)
 - export     : ekspor CSV
 - discovery  : Alpha Miner & Inductive Miner (PM4Py) atas log aktif, catatan run, tanda tangan struktur
+- petri_render : visualizer Petri net PM4Py -> DOT -> SVG/PNG lewat Graphviz `dot`
+- model_export : ekspor model (SVG, PNG 150 dpi, PNML, ringkasan run JSON)
 - formatting : format angka/waktu gaya Indonesia untuk UI
 """
 

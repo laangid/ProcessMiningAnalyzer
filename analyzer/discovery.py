@@ -210,7 +210,7 @@ class DiscoveryResult:
     svg: bytes | None = None
     render_error: str | None = None
 
-    def with_render_time(self, seconds: float) -> None:
+    def with_render_time(self, seconds: float | None) -> None:
         self.record = replace(self.record, render_s=seconds)
 
 
