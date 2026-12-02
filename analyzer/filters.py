@@ -389,3 +389,172 @@ def apply_stack(df: pd.DataFrame, filters, progress: Callable[[str], None] | Non
                                 seconds=secs, notes=notes))
         df = out
     return StackResult(df=df, steps=steps, seconds=time.perf_counter() - t_all)
+
+
+# ================================================================ Attribute
+@register
+@dataclass(frozen=True)
+class AttributeFilter(LogFilter):
+    """Filter nilai atribut (kolom apa pun kecuali timestamp).
+
+    keep_selected [level event]: hanya event dengan nilai terpilih dipertahankan; case tanpa
+                                 event tersisa ikut hilang.
+    mandatory     [level case] : case utuh dipertahankan bila punya >= 1 event bernilai terpilih.
+    forbidden     [level case] : case dibuang bila punya >= 1 event bernilai terpilih.
+    Jalur: mandatory/forbidden tanpa "(kosong)" memakai PM4Py filter_event_attribute_values
+    (identik dan lebih cepat di BPIC17); keep selected dan pilihan "(kosong)" memakai pandas
+    (PM4Py lebih lambat untuk keep selected dan tidak bisa memilih nilai kosong). Kedua jalur
+    dibandingkan di test.
+    """
+    TYPE: ClassVar[str] = "attribute"
+    TITLE: ClassVar[str] = "Attribute"
+    MODES: ClassVar[dict] = {"keep_selected": "keep selected", "mandatory": "mandatory", "forbidden": "forbidden"}
+    EVENT_MODES: ClassVar[tuple] = ("keep_selected",)
+
+    column: str = ""
+    values: tuple = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "values", clean_values(self.values))
+
+    def describe(self) -> str:
+        return f"Attribute {self.mode_label} · {self.column}: {values_text(self.values)}"
+
+    def problems(self, df):
+        out = super().problems(df) + column_problem(df, self.column)
+        if not self.values:
+            out.append("Belum ada nilai terpilih.")
+        return out
+
+    def notes(self, df):
+        miss = missing_values(df[self.column], self.values)
+        return [f"Nilai tidak ada di log input filter ini ({self.column}): {values_text(miss, 10)}."] if miss else []
+
+    @property
+    def uses_pm4py(self) -> bool:
+        return self.mode in ("mandatory", "forbidden") and EMPTY not in self.values
+
+    def apply(self, df):
+        if self.uses_pm4py and len(df):
+            import pm4py
+            return pm4py.filter_event_attribute_values(df, self.column, list(self.values), level="case",
+                                                       retain=self.mode == "mandatory", case_id_key=CASE_COL)
+        return self.apply_pandas(df)
+
+    def apply_pandas(self, df):
+        m = value_mask(df[self.column], self.values)
+        if self.mode == "keep_selected":
+            return df[m]
+        codes = case_codes(df)
+        hit = cases_with(codes, m, int(codes.max()) + 1 if len(codes) else 0)
+        keep = rows_of_cases(codes, hit if self.mode == "mandatory" else ~hit)
+        return df[keep]
+
+    def params(self):
+        return {"column": self.column, "values": [encode_value(v) for v in self.values]}
+
+    @classmethod
+    def from_params(cls, mode, params):
+        where = cls.TITLE
+        _check_keys(params, {"column", "values"}, where=where)
+        return cls(mode=mode, column=params["column"], values=_decode_list(params["values"], where))
+
+
+# ================================================================ Endpoints
+def _side_param(x, where: str):
+    """{"all": true} -> None (semua nilai); {"values": [...]} -> tuple."""
+    if isinstance(x, dict) and x == {"all": True}:
+        return None
+    if isinstance(x, dict) and set(x) == {"values"}:
+        return _decode_list(x["values"], where)
+    raise FilterError(f"{where}: harus {{\"all\": true}} atau {{\"values\": [...]}}.")
+
+
+def _side_json(side):
+    return {"all": True} if side is None else {"values": [encode_value(v) for v in side]}
+
+
+def first_last_rows(codes: np.ndarray):
+    """Posisi baris pertama dan terakhir tiap kode case (indeks = kode case)."""
+    _, first = np.unique(codes, return_index=True)
+    _, rev = np.unique(codes[::-1], return_index=True)
+    return first, len(codes) - 1 - rev
+
+
+@register
+@dataclass(frozen=True)
+class EndpointsFilter(LogFilter):
+    """Endpoints, mode discard cases [level case]: case utuh dipertahankan bila nilai event
+    PERTAMA-nya ∈ start dan nilai event TERAKHIR-nya ∈ end. None = semua nilai (tanpa syarat).
+
+    Kolom apa pun kecuali timestamp (default activity). Event pertama/terakhir = baris
+    pertama/terakhir case di log input filter (stable sort per timestamp).
+    """
+    TYPE: ClassVar[str] = "endpoints"
+    TITLE: ClassVar[str] = "Endpoints"
+    MODES: ClassVar[dict] = {"discard_cases": "discard cases"}
+
+    column: str = "concept:name"
+    start: tuple | None = None
+    end: tuple | None = None
+
+    def __post_init__(self):
+        for side in ("start", "end"):
+            v = getattr(self, side)
+            if v is not None:
+                object.__setattr__(self, side, clean_values(v))
+
+    @staticmethod
+    def _side_text(side) -> str:
+        return "semua nilai" if side is None else values_text(side)
+
+    def describe(self) -> str:
+        return (f"Endpoints {self.mode_label} · {self.column}: start {self._side_text(self.start)}; "
+                f"end {self._side_text(self.end)}")
+
+    def problems(self, df):
+        out = super().problems(df) + column_problem(df, self.column)
+        for name, side in (("start", self.start), ("end", self.end)):
+            if side is not None and not side:
+                out.append(f"Belum ada nilai {name} terpilih (atau pilih 'Semua nilai').")
+        return out
+
+    def notes(self, df):
+        out = []
+        if self.start is None and self.end is None:
+            out.append("Start dan end = semua nilai: filter ini tidak membuang case apa pun.")
+        if self.column not in df.columns or not len(df):
+            return out
+        codes = case_codes(df)
+        first, last = first_last_rows(codes)
+        s = df[self.column]
+        for name, side, pos in (("start", self.start, first), ("end", self.end, last)):
+            if side:
+                miss = missing_values(s.iloc[pos], side)
+                if miss:
+                    out.append(f"Nilai {name} tidak pernah menjadi event {('pertama' if name == 'start' else 'terakhir')} "
+                               f"case di log input filter ini ({self.column}): {values_text(miss, 10)}.")
+        return out
+
+    def apply(self, df):
+        if not len(df):
+            return df
+        codes = case_codes(df)
+        first, last = first_last_rows(codes)
+        s = df[self.column]
+        keep = np.ones(len(first), dtype=bool)
+        if self.start is not None:
+            keep &= value_mask(s.iloc[first], self.start)
+        if self.end is not None:
+            keep &= value_mask(s.iloc[last], self.end)
+        return df[rows_of_cases(codes, keep)]
+
+    def params(self):
+        return {"column": self.column, "start": _side_json(self.start), "end": _side_json(self.end)}
+
+    @classmethod
+    def from_params(cls, mode, params):
+        where = cls.TITLE
+        _check_keys(params, {"column", "start", "end"}, where=where)
+        return cls(mode=mode, column=params["column"], start=_side_param(params["start"], f"{where} start"),
+                   end=_side_param(params["end"], f"{where} end"))
