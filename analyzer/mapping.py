@@ -125,7 +125,7 @@ class NormalizedLog:
 
 
 # ---------------------------------------------------------------- helper
-def _empty_mask(s: pd.Series) -> pd.Series:
+def empty_mask(s: pd.Series) -> pd.Series:
     """NaN/None/NaT, atau string kosong/spasi saja."""
     mask = s.isna()
     if pd.api.types.is_string_dtype(s) or s.dtype == object:
@@ -178,8 +178,8 @@ def normalize(raw: pd.DataFrame, mapping: ColumnMapping) -> NormalizedLog:
     c_col, a_col, t_col, r_col = mapping.case, mapping.activity, mapping.timestamp, mapping.resource
 
     # 1) Nilai wajib kosong -> dibuang (sebelum cast ke str) dan dilaporkan
-    empty = {"case": _empty_mask(raw[c_col]), "activity": _empty_mask(raw[a_col]),
-             "timestamp": _empty_mask(raw[t_col])}
+    empty = {"case": empty_mask(raw[c_col]), "activity": empty_mask(raw[a_col]),
+             "timestamp": empty_mask(raw[t_col])}
     # 2) Timestamp tidak kosong yang gagal dibaca -> ditolak
     ts = _parse_timestamp(raw[t_col], t_col, empty["timestamp"])
 

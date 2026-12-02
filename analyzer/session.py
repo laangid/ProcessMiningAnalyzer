@@ -4,32 +4,29 @@ Menyimpan satu log yang sedang dipakai aplikasi:
     raw         : RawLog hasil parse (dipakai lagi untuk mapping ulang tanpa parse ulang)
     mapping     : ColumnMapping aktif
     normalized  : NormalizedLog (hasil mapping + normalisasi)
-    filters     : filter stack (list LogFilter), diterapkan berurutan
+    filters     : filter stack (list analyzer.filters.LogFilter), diterapkan berurutan
     active      : log aktif = hasil filter stack atas normalized.df
     revision    : naik setiap kali log aktif berubah (dipakai untuk mendeteksi hasil basi)
 
 Aturan penting: load() hanya mengganti state bila normalisasi SUKSES. Impor atau
-mapping yang gagal tidak menyentuh log yang sedang aktif.
+mapping yang gagal tidak menyentuh log yang sedang aktif. Filter stack yang tidak
+valid (FilterError) juga tidak menyentuh log aktif.
+
+Penerapan filter di background: ambil `revision` + `normalized.df`, jalankan
+filters.apply_stack() di thread lain, lalu `commit_filters(..., base_revision)`.
+Hasil yang revision dasarnya sudah tidak berlaku (log/mapping/stack berganti
+selama hitungan) DITOLAK (CLAUDE.md §2.7).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
-
 import pandas as pd
 
+from .filters import LogFilter, StackResult, apply_stack  # noqa: F401  (LogFilter: kontrak filter stack)
 from .formatting import fmt_int, fmt_pct, fmt_ts
 from .loader import ACT_COL, CASE_COL, TIME_COL, RawLog
 from .mapping import ColumnMapping, NormalizedLog, normalize, user_columns
-
-
-class LogFilter(Protocol):
-    """Kontrak filter untuk A2: menerima DataFrame log, mengembalikan DataFrame hasil filter."""
-
-    def apply(self, df: pd.DataFrame) -> pd.DataFrame: ...
-
-    def describe(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -92,6 +89,7 @@ class LogSession:
         self.normalized: NormalizedLog | None = None
         self.filters: list = []
         self.active: pd.DataFrame | None = None
+        self.last_apply: StackResult | None = None    # rincian penerapan stack terakhir
         self.revision: int = 0
 
     # ---------------------------------------------------------------- muat log
@@ -111,22 +109,38 @@ class LogSession:
         self.filters = []
         self._recompute()
 
-    # ---------------------------------------------------------------- filter stack (A2)
-    def set_filters(self, filters: list) -> None:
+    # ---------------------------------------------------------------- filter stack
+    def set_filters(self, filters: list) -> StackResult:
+        """Terapkan stack secara sinkron. FilterError -> log aktif & stack lama tidak berubah."""
         if not self.has_log:
             raise RuntimeError("Belum ada log.")
-        self.filters = list(filters)
-        self._recompute()
+        filters = list(filters)
+        result = apply_stack(self.normalized.df, filters)
+        self._install(filters, result)
+        return result
 
-    def _recompute(self) -> None:
-        df = self.normalized.df
-        for f in self.filters:
-            df = f.apply(df)
-        self.active = df
+    def commit_filters(self, filters: list, result: StackResult, base_revision: int) -> bool:
+        """Pasang hasil apply_stack yang dihitung di background atas revision `base_revision`.
+
+        Ditolak (False, state tidak berubah) bila revision sudah berganti sejak hitungan dimulai.
+        """
+        if not self.has_log or base_revision != self.revision:
+            return False
+        self._install(list(filters), result)
+        return True
+
+    def _install(self, filters: list, result: StackResult) -> None:
+        self.filters = filters
+        self.active = result.df
+        self.last_apply = result
         self.revision += 1
 
+    def _recompute(self) -> None:
+        self._install(list(self.filters), apply_stack(self.normalized.df, self.filters))
+
     def filter_description(self) -> list:
-        return [f.describe() for f in self.filters]
+        """Deskripsi singkat per filter + label level, urutan penerapan."""
+        return [f.label() for f in self.filters]
 
     def filter_status(self) -> FilterStatus | None:
         if not self.has_log:

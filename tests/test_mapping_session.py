@@ -5,6 +5,7 @@ Memakai DataFrame kecil buatan + DataFrame log sintetis, tanpa GUI dan tanpa fil
 
 import os
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import numpy as np
@@ -17,6 +18,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 import synthetic_log as syn  # noqa: E402
 from analyzer import core  # noqa: E402
+from analyzer.filters import LogFilter  # noqa: E402
 from analyzer.loader import RawLog  # noqa: E402
 from analyzer.mapping import (HELPER_COLS, ColumnMapping, MappingError, auto_mapping,  # noqa: E402
                               duplicate_roles, mapping_problems, missing_roles, normalize, user_columns)
@@ -248,9 +250,12 @@ def test_session_summary_and_durations_match_core():
         assert dur[case] == pytest.approx(exp)
 
 
-class _KeepCases:
-    def __init__(self, ids):
-        self.ids = set(ids)
+@dataclass(frozen=True)
+class _KeepCases(LogFilter):
+    TYPE = "_test_keep_cases"
+    TITLE = "Uji"
+    MODES = {"keep": "keep"}
+    ids: tuple = ()
 
     def apply(self, df):
         return df[df[CASE].isin(self.ids)]
@@ -259,12 +264,12 @@ class _KeepCases:
         return f"keep {sorted(self.ids)}"
 
 
-def test_session_filter_stack_contract_for_a2():
+def test_session_filter_stack_reset_on_new_mapping():
     s = LogSession()
     s.load(raw(small_df()), auto_mapping(small_df().columns))
-    s.set_filters([_KeepCases(["c1"])])
+    s.set_filters([_KeepCases(mode="keep", ids=("c1",))])
     st = s.filter_status()
     assert (st.active_cases, st.total_cases, st.active_events) == (1, 2, 2)
-    assert s.filter_description() == ["keep ['c1']"]
+    assert s.filter_description() == ["keep ['c1'] [level case]"]
     s.load(s.raw, s.mapping)                  # log/mapping baru -> filter stack di-reset
     assert s.filters == [] and s.filter_status().active_cases == 2
