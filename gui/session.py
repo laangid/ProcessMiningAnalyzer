@@ -17,9 +17,14 @@ Sinyal:
     filters_applied(object)   Apply berhasil; argumen = StackResult (rincian per langkah)
     filters_failed(object, str)  Apply gagal/dibuang; argumen = stack yang dicoba + pesan.
                               Log aktif TIDAK berubah.
+    model_changed()           model aktif / pesan status model berubah (lihat run_discovery)
+
+Satu model aktif (CLAUDE.md §2.7, §6 Discovery): `model` (DiscoveryResult atau None) +
+`model_message` (teks status bila tidak ada model). Model dikosongkan di AWAL setiap run dan
+setiap kali log aktif berubah; hasil run dengan revision lama dibuang.
 
 Status sibuk (`busy`, `busy_kind`): satu pekerjaan berat sekaligus ("import", "mapping",
-"export", "apply"). Selama sibuk, semua aksi yang mengubah log atau menulis file
+"export", "apply", "discovery"). Selama sibuk, semua aksi yang mengubah log atau menulis file
 (Buka file XES, Gunakan mapping, ekspor, Filter…) nonaktif (CLAUDE.md §6).
 """
 
@@ -29,13 +34,46 @@ import time
 
 from PySide6.QtCore import QObject, Signal
 
+from analyzer.discovery import ALGORITHMS, discover
 from analyzer.filters import FilterError, apply_stack, stack_problems
 from analyzer.formatting import fmt_seconds
 from analyzer.loader import LogValidationError, RawLog, read_xes_raw
 from analyzer.mapping import ColumnMapping, MappingError, normalize
+from analyzer.petri_render import render_dot, render_model
 from analyzer.session import LogSession
 
 from . import worker
+
+MODEL_NONE = "Belum ada model. Jalankan Alpha Miner atau Inductive Miner pada log aktif."
+MODEL_CLEARED = ("Model dihapus karena log aktif berubah (filter diterapkan atau log baru dimuat). "
+                 "Jalankan ulang discovery.")
+MODEL_DISCARDED = "Hasil discovery dibuang karena log aktif berubah selama run. Jalankan ulang discovery."
+
+
+def svg_is_valid(svg: bytes | None) -> bool:
+    """True bila QtSvg bisa membaca SVG ini (aman dipanggil di background thread)."""
+    if not svg:
+        return False
+    from PySide6.QtSvg import QSvgRenderer
+    return QSvgRenderer(svg).isValid()
+
+
+def discovery_job(df, algorithm: str, source_name, filters, revision):
+    """Isi job discovery (background): discover -> render DOT/SVG -> PNG fallback bila SVG tidak
+    valid di QtSvg. Return (DiscoveryResult, png_fallback | None)."""
+    def job(progress):
+        label = ALGORITHMS[algorithm].label
+        progress(f"Discovery {label}: menjalankan fungsi PM4Py ...")
+        result = discover(df, algorithm, source_name=source_name, filters=filters, revision=revision)
+        progress(f"Discovery {label} selesai; render Petri net (Graphviz) ...")
+        png = None
+        if render_model(result) and not svg_is_valid(result.svg):
+            try:
+                png = render_dot(result.dot, "png")
+            except Exception:  # noqa: BLE001 - fallback opsional; pesan ditampilkan di viewer
+                png = None
+        return result, png
+    return job
 
 
 class SessionController(QObject):
@@ -48,6 +86,7 @@ class SessionController(QObject):
     active_log_changed = Signal()
     filters_applied = Signal(object)
     filters_failed = Signal(object, str)
+    model_changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -55,6 +94,11 @@ class SessionController(QObject):
         self.pending: RawLog | None = None   # file yang tampil di panel mapping
         self.busy_since: float | None = None
         self.busy_kind: str | None = None
+        self.model = None                       # DiscoveryResult model aktif, atau None
+        self.model_png: bytes | None = None     # PNG fallback bila SVG tidak valid di QtSvg
+        self.model_message: str = MODEL_NONE    # status bila tidak ada model (atau catatan run)
+        self.model_failed: bool = False         # model_message berisi kegagalan run
+        self.active_log_changed.connect(self._on_active_log_changed)
 
     @property
     def busy(self) -> bool:
@@ -168,6 +212,62 @@ class SessionController(QObject):
             self._set_busy(False, "Filter gagal diterapkan. Log aktif tidak berubah.")
             self.filters_failed.emit(filters, "Kesalahan tak terduga:\n" + m)
 
+        worker.start(job, done, error, self.progress.emit)
+        return True
+
+    # ---------------------------------------------------------------- discovery (satu model aktif)
+    def active_case_count(self) -> int:
+        s = self.session
+        return s.filter_status().active_cases if s.has_log else 0
+
+    def _set_model(self, model, message: str, png: bytes | None = None, failed: bool = False) -> None:
+        self.model, self.model_png, self.model_message, self.model_failed = model, png, message, failed
+        self.model_changed.emit()
+
+    def _on_active_log_changed(self) -> None:
+        """Log aktif berubah -> model dikosongkan (dengan pesan bila memang ada model)."""
+        if self.model is not None:
+            self._set_model(None, MODEL_CLEARED)
+        elif self.model_message != MODEL_NONE:     # pesan run gagal/dibuang lama tidak relevan lagi
+            self._set_model(None, MODEL_NONE)
+
+    def run_discovery(self, algorithm: str) -> bool:
+        """Jalankan discovery + render di background (busy_kind 'discovery').
+
+        Model lama DIKOSONGKAN di awal run (run gagal tidak menyisakan model lama). Hasil dengan
+        revision yang sudah berganti dibuang. False bila tidak dijalankan (sibuk / belum ada log /
+        log aktif 0 case / algoritma tidak dikenal).
+        """
+        s = self.session
+        if self.busy or not s.has_log or algorithm not in ALGORITHMS or self.active_case_count() == 0:
+            return False
+        alg = ALGORITHMS[algorithm]
+        rev, df, filters, source = s.revision, s.active, list(s.filters), s.raw.filename
+        self._set_model(None, f"Menjalankan {alg.label} ... Model lama sudah dihapus.")
+        job = discovery_job(df, algorithm, source, filters, rev)
+
+        def done(payload):
+            result, png = payload
+            if rev != s.revision:
+                self._set_busy(False, "Hasil discovery dibuang karena log aktif berubah.")
+                self._set_model(None, MODEL_DISCARDED)
+                return
+            rec = result.record
+            note = f"{alg.label} selesai: discovery {fmt_seconds(rec.discovery_s, 2)}"
+            note += (f", render {fmt_seconds(rec.render_s, 2)}." if result.render_error is None
+                     else "; render gagal.")
+            self._set_busy(False, note)
+            self._set_model(result, note, png)
+
+        def error(m):
+            self._set_busy(False, f"Discovery {alg.label} gagal.")
+            if rev == s.revision:
+                self._set_model(None, f"Discovery {alg.label} gagal:\n{m}", failed=True)
+
+        return self._start_job(f"Discovery {alg.label} ...", job, done, error, "discovery")
+
+    def _start_job(self, msg, job, done, error, kind) -> bool:
+        self._set_busy(True, msg, kind)
         worker.start(job, done, error, self.progress.emit)
         return True
 

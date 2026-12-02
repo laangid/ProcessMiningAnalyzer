@@ -28,6 +28,7 @@ from analyzer.stats import compute_log_stats
 from analyzer.xes_export import default_xes_filename, export_xes
 
 from .cases_view import CasesView
+from .discovery_view import DiscoveryView
 from .filter_bar import FilterBar
 from .filter_dialog import FilterDialog
 from .import_view import ImportView
@@ -110,6 +111,9 @@ class MainWindow(QMainWindow):
             self.cases_view = CasesView(self.stats)
             self.cases_view.export_requested.connect(self.export_csv)
             return self.cases_view
+        if name == "Discovery":
+            self.discovery_view = DiscoveryView(self.controller)
+            return self.discovery_view
         return PlaceholderPage(name, NEXT_SESSION, self.controller)
 
     # ================================================================ menu
