@@ -235,6 +235,73 @@ ketujuh soal. Penerapan filter terlama 1,8 detik (11.18).
   ("2 filter: Timeframe contained · Performance jumlah event per case") dengan link **Lihat…** untuk
   JSON lengkapnya. Atribut log lain diringkas: maksimal 5 ditampilkan, sisanya "+ N atribut lain".
 
+## 3d. Discovery: Alpha Miner & Inductive Miner (Tahap 2)
+
+Tab **Discovery** menemukan Petri net dari **log aktif**, yaitu log setelah filter stack. Hanya
+kolom case, activity, dan timestamp yang dikirim ke PM4Py, dan event tetap terurut per timestamp
+(stable sort).
+
+| Tombol | Fungsi PM4Py | Parameter |
+|---|---|---|
+| **Jalankan Alpha Miner** | `pm4py.discover_petri_net_alpha` | default |
+| **Jalankan Inductive Miner** | `pm4py.discover_petri_net_inductive` | `noise_threshold = 0.0` |
+
+- **Tata letak**: kolom kiri berisi ringkasan log aktif, dua tombol beserta parameternya
+  (read-only), panel info model, dan **Ekspor model**. Sisa layar dipakai viewer Petri net.
+  Hasil PM4Py ditampilkan apa adanya, tanpa penyederhanaan. Model Alpha boleh punya transition
+  tanpa arc masuk/keluar.
+- **Panel info**:
+  - algoritma + parameter;
+  - initial & final marking (mis. `source: 1` → `sink: 1`);
+  - jumlah place / transition (berlabel + silent) / arc;
+  - transition tanpa arc masuk/keluar;
+  - log aktif saat run (file, case, event, filter stack bernomor);
+  - waktu run (UTC), waktu persiapan / discovery / render;
+  - fungsi dan versi PM4Py.
+- **Satu model aktif**:
+  - Run baru langsung menghapus model lama di awal, jadi run yang gagal tidak menyisakan model lama.
+  - Setiap kali log aktif berubah (Apply filter, mapping/log baru), model dihapus dengan pesan
+    "Model dihapus karena log aktif berubah … Jalankan ulang discovery." Discovery tidak dijalankan
+    ulang otomatis.
+  - Bila log aktif 0 case, kedua tombol nonaktif dengan keterangan.
+- **Viewer**:
+  - zoom dengan roda mouse (berpusat di kursor) atau tombol **−**/**+**; geser dengan drag;
+  - **Fit**: seluruh net muat di layar. Ini tampilan awal model baru, dan ikut menyesuaikan saat
+    jendela diubah ukurannya sampai kamu zoom sendiri;
+  - **100%**: 1 pt SVG = 1 piksel.
+  - Render gagal (mis. Graphviz `dot` tidak ditemukan) → model dan panel info tetap ada, viewer
+    menampilkan pesannya. Bila SVG tidak terbaca QtSvg, viewer memakai PNG sebagai cadangan dengan
+    catatan.
+- **Proses berjalan**:
+  - Discovery dan render berjalan di background. Status bar menampilkan mis.
+    "Discovery Inductive Miner… Berjalan mm:ss". Untuk BPIC17, IM butuh ±1–1,5 menit.
+  - Selama berjalan, Import, mapping, **Filter…**, Simpan/Muat, semua ekspor, dan kedua tombol
+    nonaktif. Apply di dialog Filter… yang sudah terbuka ditahan dengan pesan "Tunggu proses …
+    selesai".
+  - **Menutup aplikasi** saat proses berjalan meminta konfirmasi. Jendela tetap terlihat (UI
+    nonaktif, status "Menunggu proses selesai sebelum menutup…") lalu tertutup sendiri setelah
+    proses selesai. Hasilnya tidak ditampilkan, tetapi file ekspor yang sedang ditulis tetap
+    diselesaikan.
+
+### Ekspor model
+
+**File → Ekspor → Model ▸** (PNG…, SVG…, PNML…, Ringkasan run (JSON)…) atau tombol **Ekspor model**
+di halaman Discovery. Keduanya nonaktif bila belum ada model atau ada proses yang berjalan. Nama
+default: `<log>_<algoritma>.png/.svg/.pnml` dan `<log>_<algoritma>_run.json`.
+
+| Format | Isi |
+|---|---|
+| PNG | 150 dpi, dirender Graphviz dari DOT yang sama dengan tampilan |
+| SVG | SVG yang sama dengan tampilan |
+| PNML | `pm4py.write_pnml`; bisa dibaca kembali dengan `pm4py.read_pnml` |
+| Ringkasan run (JSON) | format `ProcessMiningAnalyzer.run_summary` v1: versi aplikasi, Python, PM4Py, Graphviz; algoritma + parameter; log (file, case, event, filter stack JSON); waktu; jumlah place/transition/arc, marking, tanda tangan struktur; status render; `evaluation: null` (diisi tahap evaluasi) |
+
+- **Gambar dan PNML tidak byte-identik antar-run**: PNML memuat UUID/timestamp, dan layout Graphviz
+  bisa sedikit berbeda walau strukturnya sama. Untuk membandingkan model, pakai jumlah dan tanda
+  tangan struktur di ringkasan run JSON.
+- Bila render gagal, PNG/SVG nonaktif dengan keterangan tertulis di halaman Discovery. PNML dan
+  ringkasan run (JSON) tetap bisa diekspor.
+
 ## 4. Struktur folder
 
 ```

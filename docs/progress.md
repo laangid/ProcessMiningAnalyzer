@@ -298,3 +298,57 @@ Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
 - IM BPIC17 86 s tanpa tombol batal (sesuai keputusan); di B-2 status bar menampilkan waktu berjalan.
 
 **Langkah berikutnya:** B-2 (langkah 5–8): tab Discovery + viewer generik, state model di controller (dikosongkan saat log aktif berubah / awal run), menu **File → Ekspor → Model ▸**, penutupan aplikasi saat worker berjalan (tanpa job baru selama `_closing`), ukur GUI offscreen, README, checklist GUI, push.
+
+
+## Sesi B-2 — 2026-12-03
+**Scope:** langkah 5–8 brief B: halaman Discovery + viewer generik, menu ekspor model, proses berjalan & penutupan aplikasi, versi `2.0.0.dev0`, pengukuran GUI offscreen, README bagian Discovery. Termasuk revisi persetujuan: tata letak dua kolom, `scripts/measure_gui.py` di-commit, keterangan render gagal sebagai teks, Apply ditahan saat busy.
+
+**Perubahan:**
+- `f100e0f` `gui/graph_viewer.py` (baru): `GraphViewer` generik (SVG / PNG fallback + catatan / kosong + pesan), zoom roda (anchor kursor) & tombol (1%–1000%), pan drag, **Fit** (lengket sampai user zoom), **100%** (1 pt = 1 px). `gui/discovery_view.py` (baru): dua kolom (kiri ±340 px dalam satu area scroll: Log aktif → tombol + parameter → keterangan nonaktif → panel Model dengan marking paling atas → Ekspor model; kanan toolbar + viewer). `gui/session.py`: `model`, `model_png`, `model_message`, `model_changed`, `run_discovery()` (model dikosongkan di awal run & saat `active_log_changed`; revision lama dibuang; discovery + render + cek QtSvg dalam satu job `busy_kind="discovery"`).
+- `51d4f40` **File → Ekspor → Model ▸** + tombol di halaman Discovery (`export_model` di background; PNG/SVG nonaktif + teks keterangan bila render gagal). `gui/worker.py`: `tracker.idle`, `active_count()`, `stop_accepting()`. `MainWindow.closeEvent`: konfirmasi bila busy → jendela tetap terlihat, UI nonaktif, status "Menunggu proses selesai sebelum menutup…", tertutup sendiri saat worker idle; klik kedua diabaikan; tidak ada job baru (gerbang pusat di `worker.start`, plus gerbang `closing` di callback controller: hasil tidak dipasang/ditampilkan). `main.py`: `waitForDone()` setelah `app.exec()`. Dialog Filter…: `apply_blocker` → Apply saat busy tidak menutup dialog, pesan "Tunggu proses "…" selesai…"; `apply_filters` tetap menolak saat busy. `analyzer.__version__ = "2.0.0.dev0"`. `tests/conftest.py` memulihkan `worker` setelah tiap test.
+- `ae723b7` `scripts/measure_gui.py` (alat dev, tidak dijalankan pytest): path log + opsi mapping/`--filters`/`--alg`/`--cache`/`--size`; klik tombol lewat `MainWindow`, event loop asli, jeda event loop (QTimer 10 ms), waktu Fit/zoom/100%/pan dengan repaint paksa.
+- Langkah 8: README §3d (Discovery + Ekspor model), entri ini.
+
+**Hasil test:** `python -m pytest -v` → **516 passed**, 0 failed (486 lama + 8 viewer + 12 halaman Discovery + 10 proses/ekspor/penutupan).
+
+**Hasil di data asli** (`scripts/measure_gui.py`, offscreen, jendela 1366×768, viewport viewer 1002×603 px):
+| Log | Alg. | Place / Transition / Arc | Klik→tampil | Discovery | Render | Jeda event loop maks (p99) | Fit / zoom / 100% / pan |
+|---|---|---|---|---|---|---|---|
+| Sepsis 1.050 case | Alpha | 6 / 16 (16 + 0) / 34 | 0,57 s | 0,108 s | 0,44 s | 114 ms (114) | ≤ 3 ms |
+| | IM | 39 / 50 (16 + 34) / 116 | 0,77 s | 0,310 s | 0,44 s | 16 ms (16) | ≤ 3 ms |
+| Sepsis + Timeframe 2014 + event ≥ 10 (594 case / 10.458 event) | Alpha | 6 / 16 / 28 | 0,56 s | 0,034 s | 0,50 s | 106 ms | ≤ 3 ms |
+| | IM | 36 / 46 (16 + 30) / 108 | 0,69 s | 0,210 s | 0,46 s | 16 ms | ≤ 2 ms |
+| BPIC17 31.509 case / 1.202.267 event | Alpha | 12 / 26 / 55 | 3,63 s | 2,28 s | 0,48 s | 487 ms (309) | ≤ 5 ms |
+| | IM | 55 / 87 (26 + 61) / 184 | 67,0 s | **65,8 s** | 0,49 s | **329 ms** (37), 2× > 100 ms, 0× > 1 s | ≤ 4 ms |
+- Angka struktur dan marking sama dengan B-1. BPIC17 parse 48,8 s + mapping 4,2 s, sekali ke cache pickle di scratch (sudah dihapus).
+- **Jeda event loop selama IM BPIC17 jauh di bawah 1 s**: GIL dilepas cukup sering, status bar "Berjalan mm:ss" tetap berdetak. Subprocess tidak diperlukan.
+- Viewer IM BPIC17 (SVG 7134×870 pt, Fit 13,7%): Fit, zoom, 100%, pan, dan zoom 200% semuanya ≤ 5 ms (offscreen raster). Cache item/pixmap tidak diperlukan.
+- Penutupan di event loop asli (`app.exec()` + `waitForDone`, IM Sepsis, tutup 50 ms setelah klik): jendela menunggu, exit 0 setelah ±1 s, stderr tanpa traceback.
+
+**Checklist uji manual GUI** (Command Prompt, folder repo, `venv\Scripts\activate`, lalu `python main.py`):
+- Lakukan: **Help → About**. Cek: baris Aplikasi = `2.0.0.dev0`.
+- Lakukan: **Buka file XES...** → `data\synthetic_edge_cases.xes` → **Gunakan mapping** → tab **Discovery**. Cek: grup "Log aktif" berisi `synthetic_edge_cases.xes`, "11 case · 44 event", "Filter stack: tanpa filter"; di sebelah tombol tertulis `default` dan `noise_threshold = 0.0`; viewer "Belum ada model…"; empat tombol Ekspor model nonaktif.
+- Lakukan: **Jalankan Alpha Miner**. Cek panel Model: "Initial marking: start: 1", "Final marking: end: 1", "Place: 7", "Transition: 7 (7 berlabel + 0 silent)", "Arc: 15", "Transition tanpa arc masuk: 2 · tanpa arc keluar: 0". Net tampil penuh (Fit); place awal bertoken (titik hitam).
+- Lakukan: **Jalankan Inductive Miner**. Cek: "source: 1" / "sink: 1", "Place: 14", "Transition: 20 (7 berlabel + 13 silent)", "Arc: 42".
+- Lakukan: putar roda mouse di atas net, klik **+** dan **−**, drag net, klik **100%**, lalu **Fit**. Cek: zoom berpusat di kursor; label "Zoom …%" berubah; 100% → "Zoom 100%" (teks terbaca, perlu digeser); Fit → seluruh net terlihat lagi. Ubah ukuran jendela setelah Fit → net menyesuaikan.
+- Lakukan: ekspor 4 format lewat **File → Ekspor → Model ▸** (PNG…, SVG…) dan tombol **PNML…**, **Ringkasan run (JSON)…** ke folder `%TEMP%` (ketik `%TEMP%` di kolom nama folder dialog). Cek: nama default `synthetic_edge_cases_inductive.png/.svg/.pnml`, `synthetic_edge_cases_inductive_run.json`; tiap ekspor memunculkan dialog "Ekspor model (…) selesai"; PNG & SVG terbuka di viewer gambar/browser; `python -c "import pm4py; n,i,f=pm4py.read_pnml(r'%TEMP%\synthetic_edge_cases_inductive.pnml'); print(len(n.places), len(n.transitions), len(n.arcs))"` → `14 20 42`; JSON berisi `"app": {"name": "ProcessMiningAnalyzer", "version": "2.0.0.dev0"}` dan `"evaluation": null`. Hapus keempat file sesudahnya.
+- **Sepsis (urutan demo video).** Persiapan sekali: `python -c "import pandas as pd; from analyzer.filters import TimeframeFilter, PerformanceFilter, stack_to_json; open(r'%TEMP%\sepsis_2014_ev10.json','w',encoding='utf-8').write(stack_to_json([TimeframeFilter(mode='contained', start=pd.Timestamp('2014-01-01', tz='UTC'), end=pd.Timestamp('2014-12-31 23:59:59.999', tz='UTC')), PerformanceFilter(mode='events', min=10, max=None)]))"`.
+  - Lakukan: buka `data\sepsis_cases.xes.gz` → **Gunakan mapping** → **Discovery** → **Jalankan Alpha Miner**. Cek: Place 6, Transition 16 (16 berlabel + 0 silent), Arc 34, tanpa arc masuk 6 · tanpa arc keluar 2, `start: 1` → `end: 1`.
+  - Lakukan: **Jalankan Inductive Miner**. Cek: saat diklik, model Alpha langsung hilang ("Menjalankan Inductive Miner … Model lama sudah dihapus."), lalu Place 39, Transition 50 (16 + 34), Arc 116, `source: 1` → `sink: 1`.
+  - Lakukan: **File → Filter stack → Muat…** → `%TEMP%\sepsis_2014_ev10.json` → **Apply**. Cek: bar filter "594 dari 1.050 case (56,57%) · 10.458 event"; tab Discovery: viewer & panel "Model dihapus karena log aktif berubah … Jalankan ulang discovery."; ekspor model nonaktif.
+  - Lakukan: **Jalankan Inductive Miner** → **Ringkasan run (JSON)…**. Cek panel: Place 36, Transition 46 (16 + 30), Arc 108, "594 case · 10.458 event", "Filter stack (2):" berisi 1) Timeframe contained … 2) Performance jumlah event per case 10 – tanpa batas. JSON: `"cases": 594`, `filter_stack.filters` berisi 2 filter.
+  - Lakukan: **Filter…** → **Tambah ▾** → Attribute, mode *mandatory*, kolom `concept:name`, nilai `ER Registration`; **Tambah ▾** → Attribute, mode *forbidden*, kolom `concept:name`, nilai `ER Registration` → **Apply**. Cek: bar filter "0 dari 1.050 case (0,00%) · 0 event"; tab Discovery: kedua tombol nonaktif dengan keterangan "Log aktif berisi 0 case; discovery tidak bisa dijalankan. Ubah filter stack (Filter…) agar ada case tersisa." Kembalikan dengan **Filter…** → **Reset semua** → **Apply**.
+- **Proses** (BPIC17: `data\BPI Challenge 2017.xes.gz`, impor ±1 menit):
+  - Lakukan: **Jalankan Inductive Miner** (±1–1,5 menit). Cek selama berjalan: status bar "Discovery Inductive Miner…" + "Berjalan mm:ss" terus naik; tombol **Buka file XES...**, **Gunakan mapping**, **Filter…**, **File → Ekspor** (semua, termasuk **Model ▸**), **File → Filter stack → Simpan/Muat**, kedua tombol discovery dan tombol Ekspor model nonaktif; jendela tetap bisa digeser/di-resize tanpa "Not Responding". Hasil: Place 55, Transition 87 (26 + 61), Arc 184. Zoom/pan net lebar tetap lancar.
+  - Lakukan: **Jalankan Inductive Miner** lagi, lalu klik **X** jendela di tengah run → **Yes**. Cek: jendela tetap terlihat, isinya abu-abu (nonaktif), status "Menunggu proses selesai sebelum menutup…"; klik **X** lagi → tidak ada dialog kedua; setelah run selesai aplikasi tertutup sendiri; **terminal tanpa traceback** (tidak ada `Signal source has been deleted`).
+  - Lakukan: buka lagi, impor BPIC17, **File → Ekspor → Log aktif (XES)...** ke `%TEMP%`, lalu segera klik **X** → **Yes**. Cek: sama seperti di atas; tidak ada dialog "Ekspor XES selesai"; file `.xes.gz` ada di `%TEMP%` dan tanpa `.part` (hapus sesudahnya).
+  - Lakukan: tutup aplikasi saat idle. Cek: langsung tertutup tanpa konfirmasi.
+- Lakukan (opsional): `python scripts\measure_gui.py data\sepsis_cases.xes.gz`. Cek: angka struktur sama dengan tabel di atas, "jeda event loop: maks" < 200 ms.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Dialog Filter… bersifat window-modal, jadi tombol discovery tidak bisa diklik selama dialog terbuka. Skenario "dialog terbuka lalu discovery mulai" hanya bisa terjadi lewat kode, dan diuji dengan cara itu: Apply ditahan, dialog tetap terbuka, lalu Apply berhasil setelah proses selesai.
+- Fit memperbesar net kecil melewati 100% (mis. Alpha Sepsis + filter 103%). Ini disengaja agar net memenuhi layar. Kalau ingin dibatasi maksimal 100%, perubahannya satu baris.
+- Penutupan saat idle tetapi masih ada job ringan (statistik/profil) → tanpa konfirmasi, menunggu sebentar lalu tertutup.
+- IM BPIC17 lewat GUI 65,8 s vs 86,3 s di B-1 (CLI, proses yang juga baru selesai parse). Selisihnya kemungkinan dari kondisi mesin/memori, bukan perubahan kode discovery.
+
+**Langkah berikutnya:** sesi C: soundness + 4 metrik di tab Evaluation (pakai `pm4py_input`, isi `evaluation` di ringkasan run, bersihkan hasil saat model/log berubah). `scripts/measure_gui.py` bisa diperluas untuk mengukur jeda event loop selama evaluasi.
