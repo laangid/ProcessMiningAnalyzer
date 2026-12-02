@@ -70,6 +70,19 @@ def fmt_seconds(x, nd: int = 1) -> str:
     return MISSING if _is_missing(x) else fmt_dec(x, nd) + " detik"
 
 
+def fmt_bytes(n) -> str:
+    """Ukuran file: 176271 -> '172,1 KiB'; 27053670 -> '25,8 MiB'; < 1 KiB dalam byte."""
+    if _is_missing(n):
+        return MISSING
+    n = int(n)
+    if n < 1024:
+        return f"{fmt_int(n)} byte"
+    for unit, k in (("GiB", 1024 ** 3), ("MiB", 1024 ** 2), ("KiB", 1024)):
+        if n >= k:
+            return f"{fmt_dec(n / k, 1)} {unit}"
+    return f"{fmt_int(n)} byte"
+
+
 def fmt_ts(ts) -> str:
     """Timestamp -> 'YYYY-MM-DD HH:MM:SS' dalam UTC (tanpa label; label UTC ada di header/teks)."""
     if _is_missing(ts):

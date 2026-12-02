@@ -14,12 +14,14 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel,
-                               QMessageBox, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QGroupBox,
+                               QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
+                               QVBoxLayout, QWidget)
 
 from analyzer.formatting import fmt_int, fmt_seconds
 from analyzer.mapping import ALL_ROLES, REQUIRED_ROLES, ROLE_LABELS, ColumnMapping, auto_mapping, mapping_problems, \
     user_columns
+from analyzer.session import STACK_KEY, summarize_log_attributes
 
 from .session import SessionController
 from .table_model import SearchableTable
@@ -27,6 +29,8 @@ from .table_model import SearchableTable
 PREVIEW_ROWS = 20
 CHOOSE = "(pilih kolom)"
 NONE_RESOURCE = "(tidak ada)"
+LINK_STACK = "log-attr:filter-stack"
+LINK_ALL = "log-attr:all"
 
 
 class ImportView(QWidget):
@@ -82,7 +86,9 @@ class ImportView(QWidget):
         sl = QVBoxLayout(sgrp)
         self.lbl_summary = QLabel()
         self.lbl_summary.setWordWrap(True)
-        self.lbl_summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lbl_summary.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
+        self.lbl_summary.setOpenExternalLinks(False)
+        self.lbl_summary.linkActivated.connect(self._on_summary_link)
         self.lbl_summary.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.summary_scroll = QScrollArea()
         self.summary_scroll.setWidgetResizable(True)
@@ -193,11 +199,59 @@ class ImportView(QWidget):
                 (f"Atribut ({len(sm.attributes)})", e(", ".join(sm.attributes))),
                 ("Rentang waktu", e(sm.time_range_text)), ("Resource", e(sm.resource_text)),
                 ("Waktu parse", fmt_seconds(sm.parse_seconds))]
+        self.log_attr_summary = las = summarize_log_attributes(sm.log_attributes)
+        self._log_attrs = sm.log_attributes
+        if las.n_total:
+            rows.append((f"Atribut log ({fmt_int(las.n_total)})", self._log_attr_html(las)))
         txt = "<table cellpadding='2'>" + "".join(
             f"<tr><td valign='top'><b>{k}</b></td><td>{v}</td></tr>" for k, v in rows) + "</table>"
-        if sm.warnings:
+        warnings = list(sm.warnings) + ([sm.log_attr_warning] if sm.log_attr_warning else [])
+        if warnings:
             txt += "<p><b style='color:#b60'>Peringatan:</b><ul>" + "".join(
-                f"<li>{e(w)}</li>" for w in sm.warnings) + "</ul></p>"
+                f"<li>{e(w)}</li>" for w in warnings) + "</ul></p>"
         else:
             txt += "<p>Tidak ada peringatan.</p>"
         self.lbl_summary.setText(txt)
+
+    # ================================================================ atribut log
+    @staticmethod
+    def _log_attr_html(las) -> str:
+        e = html.escape
+        lines = []
+        for key, text in las.rows:
+            line = f"<code>{e(key)}</code>: {e(text)}"
+            if key == STACK_KEY and las.stack_json is not None:
+                line += f" <a href='{LINK_STACK}'>Lihat…</a>"
+            lines.append(line)
+        if las.others:
+            more = ", ".join(las.others[:3]) + (", …" if len(las.others) > 3 else "")
+            lines.append(f"+ {fmt_int(len(las.others))} atribut lain ({e(more)}) <a href='{LINK_ALL}'>Lihat…</a>")
+        return "<br>".join(lines)
+
+    def _on_summary_link(self, link: str) -> None:
+        las = getattr(self, "log_attr_summary", None)
+        if las is None:
+            return
+        if link == LINK_STACK:
+            self.show_text("Atribut log pma:filter_stack", las.stack_json or "")
+        elif link == LINK_ALL:
+            self.show_text(f"Atribut log ({fmt_int(las.n_total)})", las.full_text(self._log_attrs))
+
+    def show_text(self, title: str, text: str) -> QDialog:
+        """Dialog read-only (non-blocking) untuk teks panjang; bisa diseleksi dan disalin."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.resize(720, 520)
+        lay = QVBoxLayout(dlg)
+        view = QPlainTextEdit(text)
+        view.setReadOnly(True)
+        view.setLineWrapMode(QPlainTextEdit.NoWrap)
+        lay.addWidget(view, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+        dlg.text_view = view
+        self.text_dialog = dlg
+        dlg.open()
+        return dlg

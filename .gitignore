@@ -3,9 +3,9 @@ venv/
 __pycache__/
 *.pyc
 .pytest_cache/
-# dataset besar tidak di-commit
-data/*.xes
-data/*.xes.gz
+# dataset & hasil ekspor XES tidak di-commit, di folder mana pun (kecuali log sintetis)
+*.xes
+*.xes.gz
 !data/synthetic_edge_cases.xes
 hasil/
 data/DATA.xml

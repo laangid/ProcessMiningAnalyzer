@@ -15,15 +15,17 @@ import sys
 import time
 
 import pandas as pd
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QFileDialog, QLabel, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QTabBar,
                                QVBoxLayout, QWidget)
 
 import analyzer
 from analyzer.export import EMPTY_LOG_MESSAGE, EXPORT_KINDS, default_filename, export_kind
-from analyzer.formatting import fmt_int, fmt_seconds
+from analyzer.filters import FilterError, load_stack, stack_to_json
+from analyzer.formatting import fmt_bytes, fmt_int, fmt_seconds
 from analyzer.stats import compute_log_stats
+from analyzer.xes_export import default_xes_filename, export_xes
 
 from .cases_view import CasesView
 from .filter_bar import FilterBar
@@ -123,6 +125,18 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _checked=False, k=kind: self.export_csv(k))
             em.addAction(a)
             self.export_actions.append(a)
+        em.addSeparator()
+        self.xes_action = QAction("Log aktif (XES)...", self)
+        self.xes_action.triggered.connect(self.export_xes)
+        em.addAction(self.xes_action)
+        self.export_actions.append(self.xes_action)
+        fm = m.addMenu("Filter stack")
+        self.save_stack_action = QAction("Simpan...", self)
+        self.save_stack_action.triggered.connect(self.save_filter_stack)
+        fm.addAction(self.save_stack_action)
+        self.load_stack_action = QAction("Muat...", self)
+        self.load_stack_action.triggered.connect(self.load_filter_stack)
+        fm.addAction(self.load_stack_action)
         self.controller.active_log_changed.connect(self._update_export_actions)
         self.controller.busy_changed.connect(lambda *_: self._update_export_actions())
         self._update_export_actions()
@@ -139,14 +153,32 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(TABS.index("Import"))
         self.import_view.open_file()
 
+    # ================================================================ folder dialog simpan/buka
+    def _start_dir(self) -> str:
+        """Folder awal dialog simpan/muat: folder terakhir yang dipakai user; kalau belum ada,
+        Documents user. Bukan folder file log (data/ ada di dalam repo; hasil bisa ter-commit)."""
+        if self._export_dir and os.path.isdir(self._export_dir):
+            return self._export_dir
+        return QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or os.path.expanduser("~")
+
+    def _remember_dir(self, path: str) -> None:
+        self._export_dir = os.path.dirname(path)
+
+    def _dialog_open(self) -> bool:
+        return self.filter_dialog is not None and self.filter_dialog.isVisible()
+
     # ================================================================ ekspor CSV
     def _update_export_actions(self):
-        """Ekspor & Buka file nonaktif selama proses berat (impor, mapping, ekspor, Apply filter)."""
+        """Ekspor, Buka file, dan Simpan/Muat filter stack nonaktif selama proses berat (impor,
+        mapping, ekspor, Apply filter). Muat juga nonaktif selama dialog Filter… terbuka."""
         busy = self.controller.busy
-        ok = self.controller.session.has_log and not busy
+        has_log = self.controller.session.has_log
+        ok = has_log and not busy
         for a in self.export_actions:
             a.setEnabled(ok)
         self.open_action.setEnabled(not busy)
+        self.save_stack_action.setEnabled(ok and bool(self.controller.session.filters))
+        self.load_stack_action.setEnabled(ok and not self._dialog_open())
 
     def export_csv(self, kind: str):
         """Ekspor daftar case / daftar varian / log aktif (format mesin, lihat analyzer/export.py)."""
@@ -162,13 +194,12 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Ekspor CSV", EMPTY_LOG_MESSAGE)
             return
         label = EXPORT_KINDS[kind][1]
-        start_dir = self._export_dir or os.path.dirname(s.raw.path)
         path, _ = QFileDialog.getSaveFileName(self, f"Ekspor {label.lower()} ke CSV",
-                                              os.path.join(start_dir, default_filename(s.raw.filename, kind)),
+                                              os.path.join(self._start_dir(), default_filename(s.raw.filename, kind)),
                                               "CSV (*.csv)")
         if not path:
             return
-        self._export_dir = os.path.dirname(path)
+        self._remember_dir(path)
         # Snapshot log aktif saat ini; selama ekspor Import nonaktif (status sibuk).
         rev, df, stats = s.revision, s.active, self.stats.stats
         mapped = s.mapping.resource is not None
@@ -202,6 +233,121 @@ class MainWindow(QMainWindow):
 
         c.run_job(f"Ekspor {label.lower()} ke {path} ...", job, done, error)
 
+    # ================================================================ ekspor XES
+    def export_xes(self):
+        """Ekspor log aktif ke XES (.xes.gz default / .xes) di background (analyzer/xes_export.py)."""
+        c = self.controller
+        s = c.session
+        title = "Ekspor XES"
+        if not s.has_log:
+            QMessageBox.information(self, title, "Belum ada log. Impor file di tab Import.")
+            return
+        if c.busy:
+            QMessageBox.information(self, title, "Masih ada proses yang berjalan. Tunggu sampai selesai.")
+            return
+        if not len(s.active):
+            QMessageBox.information(self, title, EMPTY_LOG_MESSAGE)
+            return
+        path, selected = QFileDialog.getSaveFileName(
+            self, "Ekspor log aktif ke XES", os.path.join(self._start_dir(), default_xes_filename(s.raw.filename)),
+            "XES terkompresi (*.xes.gz);;XES (*.xes)")
+        if not path:
+            return
+        if not path.lower().endswith((".xes", ".xes.gz")):
+            path += ".xes" if selected.startswith("XES (") else ".xes.gz"
+        self._remember_dir(path)
+        # snapshot log aktif + filter stack saat ini; selama ekspor Import/Filter… nonaktif (busy)
+        df, filters, source = s.active, list(s.filters), s.raw.filename
+
+        def job(progress):
+            try:
+                return True, export_xes(df, path, filters=filters, source=source, progress=progress)
+            except OSError as exc:
+                return False, (f"File tidak bisa ditulis: {exc}\n\nPastikan folder bisa ditulisi dan file tidak "
+                               "sedang dibuka aplikasi lain.")
+
+        def done(payload):
+            ok, value = payload
+            if not ok:
+                self.statusBar().showMessage("Ekspor XES gagal.")
+                QMessageBox.warning(self, "Ekspor XES gagal", value)
+                return
+            msg = (f"Ekspor log aktif (XES) selesai: {fmt_int(value.n_cases)} case, {fmt_int(value.n_events)} "
+                   f"event, {fmt_bytes(value.size_bytes)}, {fmt_seconds(value.seconds)}.")
+            self.statusBar().showMessage(f"{msg} → {value.path}")
+            text = f"{msg}\n\nFile: {value.path}"
+            text += ("\n\nPeringatan:\n" + "\n".join(f"• {w}" for w in value.warnings) if value.warnings
+                     else "\n\nTidak ada peringatan.")
+            QMessageBox.information(self, title, text)
+
+        def error(m):
+            self.statusBar().showMessage("Ekspor XES gagal.")
+            QMessageBox.warning(self, "Ekspor XES gagal", m)
+
+        c.run_job(f"Ekspor log aktif ke XES: {path} ...", job, done, error)
+
+    # ================================================================ simpan/muat filter stack
+    def save_filter_stack(self):
+        """Simpan filter stack AKTIF (yang sudah di-Apply) ke file JSON pilihan user."""
+        c = self.controller
+        s = c.session
+        title = "Simpan filter stack"
+        if c.busy or not s.has_log:
+            return
+        if not s.filters:
+            QMessageBox.information(self, title, "Filter stack aktif kosong; tidak ada yang disimpan.")
+            return
+        stem = os.path.basename(s.raw.filename)
+        for ext in (".gz", ".xes"):
+            if stem.lower().endswith(ext):
+                stem = stem[: -len(ext)]
+        path, _ = QFileDialog.getSaveFileName(self, title, os.path.join(self._start_dir(), f"{stem}_filter_stack.json"),
+                                              "Filter stack JSON (*.json)")
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        self._remember_dir(path)
+        try:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(stack_to_json(s.filters) + "\n")
+        except OSError as exc:
+            QMessageBox.warning(self, title, f"File tidak bisa ditulis: {exc}")
+            return
+        self.statusBar().showMessage(f"Filter stack ({fmt_int(len(s.filters))} filter) disimpan ke {path}")
+
+    def load_filter_stack(self):
+        """Muat filter stack dari file JSON pilihan user lalu BUKA dialog Filter… berisi stack itu
+        (tidak langsung diterapkan; masalah terhadap log sekarang ditandai ⚠ dan Apply nonaktif).
+        File rusak / skema salah -> pesan, log aktif dan stack tidak berubah."""
+        c = self.controller
+        title = "Muat filter stack"
+        if not c.session.has_log:
+            QMessageBox.information(self, title, "Belum ada log. Impor file di tab Import.")
+            return
+        if c.busy:
+            QMessageBox.information(self, title, "Masih ada proses yang berjalan. Tunggu sampai selesai.")
+            return
+        if self._dialog_open():
+            QMessageBox.information(self, title, "Tutup dialog Filter… dulu.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, title, self._start_dir(),
+                                              "Filter stack JSON (*.json);;Semua file (*)")
+        if not path:
+            return
+        self._remember_dir(path)
+        try:
+            stack = load_stack(path)
+        except (FilterError, OSError, UnicodeDecodeError, ValueError, TypeError) as exc:
+            QMessageBox.warning(self, title, f"File filter stack tidak bisa dimuat:\n{path}\n\n{exc}\n\n"
+                                             "Log aktif dan filter stack tidak berubah.")
+            return
+        if self.open_filter_dialog(stack) is None:
+            QMessageBox.information(self, title, "Dialog Filter… tidak bisa dibuka saat ini.")
+            return
+        self.statusBar().showMessage(f"Filter stack dimuat dari {os.path.basename(path)} "
+                                     f"({fmt_int(len(stack))} filter). Periksa di dialog lalu tekan Apply.")
+
     # ================================================================ filter
     def open_filter_dialog(self, filters=None, error: str | None = None) -> FilterDialog | None:
         """Buka dialog Filter… (non-blocking, modal). `filters`=None -> salinan stack aktif.
@@ -219,11 +365,13 @@ class MainWindow(QMainWindow):
         dlg.finished.connect(lambda _r, d=dlg: self._forget_dialog(d))
         self.filter_dialog = dlg
         dlg.open()
+        self._update_export_actions()
         return dlg
 
     def _forget_dialog(self, dlg):
         if self.filter_dialog is dlg:
             self.filter_dialog = None
+        self._update_export_actions()
 
     def _on_filter_dialog_accepted(self, dlg: FilterDialog):
         stack = list(dlg.stack)

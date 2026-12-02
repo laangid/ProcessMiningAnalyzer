@@ -20,11 +20,12 @@ selama hitungan) DITOLAK (CLAUDE.md §2.7).
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 import pandas as pd
 
-from .filters import LogFilter, StackResult, apply_stack  # noqa: F401  (LogFilter: kontrak filter stack)
-from .formatting import fmt_int, fmt_pct, fmt_ts
+from .filters import LogFilter, StackResult, apply_stack, stack_from_json  # noqa: F401  (LogFilter: kontrak)
+from .formatting import fmt_int, fmt_pct, fmt_ts, fmt_value
 from .loader import ACT_COL, CASE_COL, TIME_COL, RawLog
 from .mapping import ColumnMapping, NormalizedLog, normalize, user_columns
 
@@ -45,6 +46,74 @@ class FilterStatus:
                 f"· {fmt_int(self.active_events)} event")
 
 
+# ================================================================ atribut log (level <log>)
+SOURCE_KEY = "pma:source"
+STACK_KEY = "pma:filter_stack"
+MAX_LOG_ATTRS_SHOWN = 5
+MAX_LOG_ATTR_TEXT = 80
+
+
+def _clip(text: str, limit: int = MAX_LOG_ATTR_TEXT) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def filter_stack_attr_text(text) -> tuple:
+    """Isi atribut pma:filter_stack -> (ringkasan, JSON lengkap untuk ditampilkan).
+
+    Ringkasan: "3 filter: Attribute mandatory · Timeframe contained · …". JSON yang tidak
+    valid / skema salah -> "tidak bisa dibaca: <alasan>" dan teks mentahnya."""
+    raw = "" if text is None else str(text)
+    try:
+        filters = stack_from_json(raw)
+    except Exception as exc:  # noqa: BLE001 - FilterError/TypeError: tampilkan alasannya
+        return f"tidak bisa dibaca: {exc}", raw
+    pretty = json.dumps(json.loads(raw), ensure_ascii=False, indent=2)
+    if not filters:
+        return "tanpa filter (0 filter)", pretty
+    parts = [f"{f.TITLE} {f.mode_label}" for f in filters]
+    return f"{fmt_int(len(filters))} filter: " + " · ".join(parts), pretty
+
+
+@dataclass(frozen=True)
+class LogAttributeSummary:
+    """Ringkasan atribut log untuk panel Import (tidak membanjiri panel).
+
+    rows   : (kunci, teks pendek) yang ditampilkan; pma:source & pma:filter_stack selalu,
+             lalu atribut lain maksimal MAX_LOG_ATTRS_SHOWN, nilai dipotong.
+    others : kunci atribut lain yang tidak ditampilkan (cukup jumlahnya di panel).
+    stack_json : JSON lengkap pma:filter_stack (untuk tombol Lihat…), None bila tidak ada.
+    """
+    n_total: int
+    rows: list
+    others: list
+    stack_json: str | None = None
+
+    def full_text(self, attrs: dict) -> str:
+        """Semua atribut log sebagai teks (kunci: nilai, nilai dipotong) untuk dialog Lihat…"""
+        return "\n".join(f"{k}: {_clip(fmt_value(v), 200)}" for k, v in attrs.items())
+
+
+def summarize_log_attributes(attrs: dict, max_shown: int = MAX_LOG_ATTRS_SHOWN) -> LogAttributeSummary:
+    attrs = attrs or {}
+    rows, others, stack_json = [], [], None
+    if SOURCE_KEY in attrs:
+        rows.append((SOURCE_KEY, _clip(fmt_value(attrs[SOURCE_KEY]), 200)))
+    if STACK_KEY in attrs:
+        text, stack_json = filter_stack_attr_text(attrs[STACK_KEY])
+        rows.append((STACK_KEY, text))
+    shown = 0
+    for k, v in attrs.items():
+        if k in (SOURCE_KEY, STACK_KEY):
+            continue
+        if shown < max_shown:
+            rows.append((k, _clip(fmt_value(v))))
+            shown += 1
+        else:
+            others.append(k)
+    return LogAttributeSummary(n_total=len(attrs), rows=rows, others=others, stack_json=stack_json)
+
+
 @dataclass(frozen=True)
 class LogSummary:
     path: str
@@ -58,6 +127,8 @@ class LogSummary:
     resource_source: str | None
     parse_seconds: float
     warnings: list = field(default_factory=list)
+    log_attributes: dict = field(default_factory=dict)     # atribut level <log> (RawLog.log_attributes)
+    log_attr_warning: str = ""
 
     @property
     def time_range_text(self) -> str:
@@ -161,4 +232,5 @@ class LogSession:
             attributes=user_columns(df), start=df[TIME_COL].min(), end=df[TIME_COL].max(),
             resource_source=self.mapping.resource, parse_seconds=self.raw.parse_seconds,
             warnings=list(self.normalized.warnings),
+            log_attributes=dict(self.raw.log_attributes), log_attr_warning=self.raw.log_attr_warning,
         )
