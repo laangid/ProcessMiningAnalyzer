@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
 
 from analyzer.formatting import fmt_int, fmt_seconds
 from analyzer.mapping import ALL_ROLES, REQUIRED_ROLES, ROLE_LABELS, ColumnMapping, auto_mapping, mapping_problems, \
-    user_columns
+    role_header_labels, user_columns
 from analyzer.session import STACK_KEY, summarize_log_attributes
 
 from .session import SessionController
@@ -76,6 +76,7 @@ class ImportView(QWidget):
         form.addRow(self.btn_apply)
         g.addWidget(form_box)
         self.preview = SearchableTable(f"Preview {PREVIEW_ROWS} baris pertama (urutan file)", "Cari di preview...")
+        self.preview.model.set_header_labels({})          # header = nama kolom asli (+ peran bila dipetakan)
         g.addWidget(self.preview, 1)
         split.addWidget(grp)
 
@@ -133,6 +134,7 @@ class ImportView(QWidget):
     def _on_raw_parsed(self, raw):
         self._fill_combos(user_columns(raw.df), auto_mapping(raw.df.columns))
         self.preview.set_df(raw.df[user_columns(raw.df)].head(PREVIEW_ROWS))
+        self._update_preview_headers()
         self._update_pending_label()
         self._update_enabled()
 
@@ -168,7 +170,13 @@ class ImportView(QWidget):
                                  f"{fmt_int(len(raw.df))} baris, {fmt_int(len(user_columns(raw.df)))} kolom, "
                                  f"parse {fmt_seconds(raw.parse_seconds)}")
 
+    def _update_preview_headers(self):
+        """Penanda peran di header preview ikut dropdown mapping (sebelum Gunakan mapping)."""
+        cols = list(self.preview.model.df.columns)
+        self.preview.model.set_header_labels(role_header_labels(cols, self.current_mapping()))
+
     def _update_apply_state(self):
+        self._update_preview_headers()
         raw = self.controller.pending
         if raw is None:
             problems = ["Buka file XES terlebih dahulu."]

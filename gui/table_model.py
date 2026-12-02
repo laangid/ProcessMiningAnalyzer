@@ -43,7 +43,15 @@ class DataFrameModel(QAbstractTableModel):
         super().__init__(parent)
         self._df = pd.DataFrame()
         self._cache = []
+        self._header_labels: dict | None = None     # None: label PRETTY; dict: label per kolom
         self.set_df(df if df is not None else pd.DataFrame())
+
+    def set_header_labels(self, labels: dict | None) -> None:
+        """Timpa label header horizontal per nama kolom (kolom tanpa entri: nama asli).
+        None = kembali ke label bawaan (PRETTY)."""
+        self._header_labels = None if labels is None else dict(labels)
+        if len(self._df.columns):
+            self.headerDataChanged.emit(Qt.Horizontal, 0, len(self._df.columns) - 1)
 
     def set_df(self, df: pd.DataFrame):
         self.beginResetModel()
@@ -82,6 +90,8 @@ class DataFrameModel(QAbstractTableModel):
             return None
         if orientation == Qt.Horizontal:
             name = str(self._df.columns[section])
+            if self._header_labels is not None:
+                return self._header_labels.get(self._df.columns[section], name)
             return PRETTY.get(name, name)
         return str(section + 1)
 

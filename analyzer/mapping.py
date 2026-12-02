@@ -78,6 +78,18 @@ def auto_mapping(columns) -> ColumnMapping:
     return ColumnMapping(**{r: (STANDARD_COLS[r] if STANDARD_COLS[r] in cols else None) for r in ALL_ROLES})
 
 
+def role_header_labels(columns, mapping: ColumnMapping) -> dict:
+    """Label header preview Import: nama kolom ASLI + penanda peran bila dipetakan, mis.
+    'concept:name (Activity)'; satu kolom untuk dua peran -> 'x (Activity, Resource)'.
+    Kolom yang tidak dipetakan memakai nama aslinya saja (Resource '(tidak ada)' -> tanpa label)."""
+    roles: dict = {}
+    for r in ALL_ROLES:
+        col = mapping.get(r)
+        if col is not None:
+            roles.setdefault(col, []).append(ROLE_LABELS[r])
+    return {c: (f"{c} ({', '.join(roles[c])})" if c in roles else str(c)) for c in columns}
+
+
 def missing_roles(mapping: ColumnMapping) -> list:
     """Label peran wajib yang belum diisi."""
     return [ROLE_LABELS[r] for r in REQUIRED_ROLES if not mapping.get(r)]
