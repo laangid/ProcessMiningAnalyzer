@@ -352,3 +352,41 @@ Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
 - IM BPIC17 lewat GUI 65,8 s vs 86,3 s di B-1 (CLI, proses yang juga baru selesai parse). Selisihnya kemungkinan dari kondisi mesin/memori, bukan perubahan kode discovery.
 
 **Langkah berikutnya:** sesi C: soundness + 4 metrik di tab Evaluation (pakai `pm4py_input`, isi `evaluation` di ringkasan run, bersihkan hasil saat model/log berubah). `scripts/measure_gui.py` bisa diperluas untuk mengukur jeda event loop selama evaluasi.
+
+## Sesi C-1 — 2026-12-03
+**Scope:** langkah 1–4 brief C (headless): soundness + 4 metrik di proses anak, JSON `evaluation`, `inspect_log.py --evaluate`, pengukuran & verifikasi data asli. GUI (langkah 5–8) = sesi C-2. Default batas waktu final **120 s**.
+
+**Perubahan:**
+- `2bad6dd` `CLAUDE.md` versi pemilik repo.
+- `bfa46ff` `analyzer/evaluation.py` (baru): `MetricSpec`/`DEFAULT_METRICS` (urutan eksekusi) + `DISPLAY_ORDER`, pembaca soundness/fitness/angka, `MetricResult`/`EvaluationResult`, `run_evaluation` (spawn, Pipe, batas per fungsi, `stop_event`, `on_event`, spawn ulang setelah timeout/crash, watchdog induk mati). Tidak meng-import PM4Py di level modul. `tests/eval_fakes.py`, `tests/test_evaluation.py`.
+- `ad2f4be` `analyzer/model_export.py`: `evaluation=` di `run_summary`/`export_model`/`write_run_summary`; `read_run_summary` memeriksa 5 metrik. `scripts/inspect_log.py`: `--evaluate`, `--timeout S|none`.
+- `main.py` tidak diubah: re-import oleh spawn 0,03 s tanpa PySide6/gui/PM4Py.
+
+**Hasil test:** `python -m pytest -q` → **555 passed** (516 lama + 39 baru, `test_recipes.py` ikut lolos).
+
+**Hasil di data asli** (batas 120 s; waktu = panggilan PM4Py; nilai 4 desimal):
+| Log / alg. | Soundness | Fitness | Precision | Generalization | Simplicity | Total |
+|---|---|---|---|---|---|---|
+| Sepsis Alpha | Not Sound | 0,2659 | 0,4426 (1,1 s) | 0,9132 | 0,4783 | 4,6 s |
+| Sepsis IM | **N/A** > 120 s | 1,0000 | 0,2576 (15,8 s) | 0,9025 | 0,6224 | 143 s |
+| Sepsis 594 Alpha | Not Sound | 0,2432 | 0,4398 | 0,8964 | 0,6471 | 4,2 s |
+| Sepsis 594 IM | **N/A** > 120 s | 1,0000 | 0,2938 (11,3 s) | 0,8503 | 0,6119 | 138 s |
+| BPIC17 Alpha | Not Sound | 0,3826 (22,8 s) | 0,0904 (**112,9 s**) | 0,9824 (22,9 s) | 0,5278 | 162 s |
+| BPIC17 IM | **N/A** > 120 s | 1,0000 (57,7 s) | **N/A** > 120 s | 0,9485 (58,2 s) | 0,6283 | 363 s |
+- Sepsis penuh 2 run di proses terpisah: status, nilai, details, diagnostik, warning **identik** (kedua algoritma). 594 case dan BPIC17 satu run.
+- Diagnostik Alpha: "Input is ok." + "Petri Net is a not a worflow net.". Warning hanya `DeprecatedWarning` dari `check_soundness`. Input tidak berubah.
+- Spawn + `import pm4py` di Windows: median 3,34 s (3,30–3,43). Payload: Sepsis 0,39 MB; BPIC17 41,4 MB (pickle 0,39 s, unpickle 0,16 s). Tidak ada fungsi yang gagal karena proses daemon. Tidak ada `python.exe` tertinggal.
+- **Run panjang soundness net IM** (scratch, `print_diagnostics=True`): Sepsis penuh **tidak selesai dalam 3.600 s** (memori puncak 264 MB); 594 case **tidak selesai dalam 1.800 s** (222 MB). Keduanya mencetak "Input is ok.", "Petri Net is a workflow net." (0,0 s), "Every place is covered by s-components." (0,2 s), lalu diam. Jadi macet di `step_10` woflan (minimal coverability graph / pemeriksaan dead task). Sound/Not Sound **tidak diketahui**.
+
+**Verifikasi CLI** (Command Prompt, folder repo, venv aktif):
+- `python scripts\inspect_log.py data\sepsis_cases.xes.gz --discover alpha --discover inductive --evaluate` → baris Sepsis di tabel (±2,5 menit).
+- `python scripts\inspect_log.py data\synthetic_edge_cases.xes --discover inductive --evaluate --timeout none --render %TEMP%\c1` → "5 berhasil, 0 N/A"; JSON di `%TEMP%\c1` memuat `evaluation` (hapus folder sesudahnya).
+- Sepsis 594: buat `%TEMP%\sepsis_2014_ev10.json` (perintah di entri B-2), tambahkan `--filters %TEMP%\sepsis_2014_ev10.json`.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Soundness IM N/A di Sepsis penuh dan 594 case, juga dengan 1 jam. Untuk laporan: tulis N/A + penyebab; menaikkan batas waktu di app tidak terbukti membantu.
+- BPIC17 Alpha precision 112,9 s, dekat batas 120 s: di mesin sibuk bisa jadi N/A.
+- Detail di luar rencana: protokol anak `hello` → payload → `ready` (fase start mencakup unpickle + import PM4Py); `MetricSpec.needs_pm4py` agar fungsi tiruan tidak meng-import PM4Py; `poll()` Windows melempar `BrokenPipeError` saat anak mati (ditangani). Hentikan tidak membatalkan hasil yang sudah terkirim anak.
+- BPIC17 diverifikasi dalam satu proses (parse sekali) tanpa file cache.
+
+**Langkah berikutnya:** C-2: tab Evaluation, `busy_kind="evaluation"` + Hentikan, pengosongan, penutupan app, `measure_gui.py --evaluate`, README, checklist GUI.
