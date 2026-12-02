@@ -11,7 +11,7 @@ Aplikasi desktop process mining (Python + PM4Py + PySide6) untuk tugas kelompok 
 
 ## 2. Aturan keras (jangan dilanggar)
 1. **Tidak ada hard-code** nilai hasil, nama file, atau nama aktivitas di fitur umum. Semua hasil dihitung dari log yang dimuat lewat GUI.
-2. **Tidak ada menu/halaman per soal atau per jawaban** (masukan dosen). Soal Tahap 1 dijawab lewat kombinasi filter generik. Jangan membuat preset filter per soal.
+2. **Tidak ada menu/halaman per soal atau per jawaban** (masukan dosen). Soal Tahap 1 dijawab lewat kombinasi filter generik. Jangan membuat **preset filter bawaan per soal** di aplikasi (tombol, menu, daftar resep bawaan, atau file resep yang dimuat otomatis). File resep di `docs/resep/` hanya untuk skrip verifikasi dan dokumentasi.
 3. Semua fitur harus bisa dijalankan dari **satu aplikasi GUI terintegrasi**. Logika boleh di modul tanpa GUI, tapi harus dipanggil dari GUI. Tidak ada mode CLI di aplikasi; skrip di `scripts/` hanya alat pengembang untuk verifikasi.
 4. Discovery, soundness, dan metrik **wajib memakai fungsi PM4Py** dengan parameter default. Jangan mengimplementasikan algoritma atau rumus sendiri, dan jangan melakukan tuning.
 5. Metrik yang gagal ditampilkan sebagai **N/A + penyebab**, bukan 0. Hasil kosong karena aktivitas, atribut, atau nilai tidak ada di log juga harus dijelaskan lewat pesan informatif, jangan diam-diam ditampilkan sebagai 0. Data yang dibuang (mis. baris dengan nilai wajib kosong) harus dilaporkan jumlahnya.
@@ -34,7 +34,7 @@ Aplikasi desktop process mining (Python + PM4Py + PySide6) untuk tugas kelompok 
   - BPIC17: `data/BPI Challenge 2017.xes.gz`, ±1,2 juta event, parse ±70 detik, memori puncak ±2 GB.
   - Sepsis: `data/sepsis_cases.xes(.gz)`, 1.050 case, 15.214 event, 16 aktivitas, lifecycle hanya `complete`. **Tidak ada `org:resource`**, hanya `org:group`. 96% case punya event dengan timestamp sama (urutan mengikuti file). Atribut seperti `Diagnose`, `Age`, `CRP` adalah atribut event (umumnya hanya di event pertama), bukan `case:*`.
 - Test: `python -m pytest -v`.
-- Verifikasi headless di data asli: `python scripts/inspect_log.py <path> [opsi mapping]` (memanggil modul `analyzer/` yang sama dengan GUI). Claude Code tidak bisa mengoperasikan GUI, jadi pemeriksaan GUI ditulis sebagai checklist manual untuk pemilik repo.
+- Verifikasi headless di data asli: `python scripts/inspect_log.py <path> [opsi mapping] [--filters FILE] [--stats] [--export DIR]` (memanggil modul `analyzer/` yang sama dengan GUI). `--filters` menerapkan filter stack dari file JSON memakai kode filter yang sama dengan GUI. Claude Code tidak bisa mengoperasikan GUI, jadi pemeriksaan GUI ditulis sebagai checklist manual untuk pemilik repo.
 
 ## 5. Cara kerja per sesi
 1. Setiap sesi punya **brief** dari pemilik repo. Kerjakan hanya scope di brief itu.
@@ -64,15 +64,20 @@ Format entri `docs/progress.md` (ringkas, maksimal ±40 baris di luar checklist)
 - **Format angka di UI**: gaya Indonesia lewat satu helper (pemisah ribuan titik, desimal koma: `1.050`, `2,86%`, `21,90 hari`). Durasi dalam **hari, 2 desimal** (definisi Tahap 1). Timestamp `YYYY-MM-DD HH:MM:SS` berlabel UTC. Ekspor CSV **tidak** memakai format ini.
 - **Ekspor CSV**: koma sebagai pemisah, titik desimal, encoding UTF-8 dengan BOM (`utf-8-sig`), timestamp ISO 8601 UTC, tanpa pemisah ribuan, hanya kolom `user_columns()` (tanpa kolom bantu). Tiga jenis: daftar case, daftar varian, log aktif.
 - **Filter (ala Disco)**, mode inti saja:
-  - Attribute: keep selected / mandatory / forbidden; untuk activity, resource, atau atribut apa pun.
-  - Follower: eventually / directly / never eventually / never directly; opsi nilai atribut pada event yang cocok harus **sama** atau **beda** ("4-eyes"); nilai kosong tidak dianggap sama.
-  - Endpoints: discard cases (start/end values).
+  - Attribute: keep selected / mandatory / forbidden; untuk activity, resource, atau atribut apa pun (kecuali timestamp, yang ditangani Timeframe). Nilai kosong bisa dipilih sebagai "(kosong)".
+  - Follower: eventually / directly / never eventually / never directly; aktivitas referensi dan follower boleh sama (dua event berbeda, i < j). Opsi nilai atribut pada pasangan event yang cocok harus **sama** atau **beda** ("4-eyes"). **Pasangan yang salah satu nilainya kosong diabaikan** (tidak memenuhi "sama" maupun "beda"). Mode *never* = negasi dari mode biasa dengan syarat yang sama.
+  - Endpoints: discard cases (start/end values) pada **kolom apa pun kecuali timestamp, default activity**. "Semua nilai" pada satu sisi = tanpa syarat di sisi itu.
   - Timeframe: contained / intersecting / started / completed.
   - Variation: min/max jumlah case per varian.
   - Performance: durasi case / jumlah event.
   - Case subset: N case pertama (deterministik), diberi label jelas.
-  - Pakai filter bawaan PM4Py bila tersedia, pandas bila tidak. Tanpa mode trim, time constraint, dan active/waiting time.
-- **Filter stack**: diterapkan berurutan lewat tombol Apply, terlihat, tiap filter bisa dihapus. Ringkasan "X dari Y case (Z%), event tersisa" selalu tampil. Isi filter stack dicatat di setiap hasil discovery/evaluasi. Tanpa copy dataset dan tanpa preset per soal.
+  - Pakai filter bawaan PM4Py bila tersedia **dan** hasilnya identik serta tidak lebih lambat; kalau tidak, pandas (PM4Py jadi pembanding di test). Wajib vektorisasi; jangan enumerasi pasangan event per case. Tanpa mode trim, time constraint, dan active/waiting time.
+  - Nilai dicocokkan **persis** (case-sensitive), berbeda dengan `resolve_activity` Tahap 1.
+  - **Level filter ditentukan oleh mode**: Attribute *keep selected* = **[level event]** (memangkas trace); Attribute *mandatory/forbidden*, Follower, Endpoints, dan filter A2b lainnya = **[level case]** (trace utuh). Label ini tampil di dialog dan bar filter.
+- **Filter stack**: diterapkan berurutan (atas → bawah) lewat tombol Apply di background, terlihat di bar filter. Ringkasan "X dari Y case (Z%), event tersisa" selalu tampil. Isi filter stack dicatat di setiap hasil discovery/evaluasi. Tanpa copy dataset dan tanpa preset per soal. Mapping baru/ulang dan log baru me-reset stack.
+- **Dialog filter** (tombol **Filter…**): kiri daftar filter stack (tambah, pilih untuk edit, hapus, naik/turun, Reset semua), kanan panel konfigurasi filter terpilih, bawah **Apply** dan **Batal**. Dialog bekerja di **salinan** stack; Batal membuang semua perubahan. **Daftar nilai di panel konfigurasi diambil dari log ternormalisasi (sebelum filter apa pun)**, seperti Disco, bukan dari output filter sebelumnya; penerapannya tetap berurutan.
+- **Hasil 0 case** diizinkan (seperti Disco): bar menampilkan "0 dari Y case (0,00%)", view menampilkan pesan informatif, tidak crash.
+- **Serialisasi filter stack**: JSON format umum (field versi skema, tipe filter, mode, parameter, nama kolom log ternormalisasi; tanpa nama soal di dalam struktur). Dipakai `inspect_log.py --filters` dan file resep `docs/resep/`. **GUI belum bisa menyimpan/memuat filter stack**. Simpan/Muat filter stack **generik** (seperti fitur Recipes di Disco, file dipilih user) boleh ditambahkan nanti bila diminta brief; preset bawaan per soal tetap dilarang (§2.2).
 - **Statistics**: navigasi kiri ala Disco **Global · Activity · Resource · Attribute**, tanpa chart.
   - Global: case, event, aktivitas, atribut, **jumlah** varian, rentang waktu, durasi case (mean/median/min/max), event per case (mean/min/max).
   - Activity: frekuensi event, % event, jumlah case yang memuat, % case.
@@ -88,19 +93,21 @@ Format entri `docs/progress.md` (ringkas, maksimal ±40 baris di luar checklist)
 ## 7. Warisan Tahap 1 yang dipertahankan
 - Struktur `analyzer/` (logika tanpa GUI) + `gui/` (PySide6, tema terang dipaksa) + `tests/`.
 - Primitif di `analyzer/core.py` dipakai ulang untuk filter dan statistik bila cocok.
-- Menu per soal, mode `--cli`, dan halaman Overview/Case Explorer lama sudah dihapus. `exercises.py` + test-nya dipertahankan **hanya sebagai referensi regression** sampai filter generik menggantikannya (Sesi A2). Loader lama (`load_xes`/`prepare_dataframe`), `overview.py`, dan `result.py` juga dihapus di A2.
-- Log sintetis `data/synthetic_edge_cases.xes` di-commit dan dibuka lewat Import biasa. Generator `tests/synthetic_log.py` wajib diberi path output (tidak pernah menimpa file secara default).
+- Menu per soal, mode `--cli`, dan halaman Overview/Case Explorer lama sudah dihapus. `exercises.py` + test-nya dipertahankan **hanya sebagai referensi regression** sampai filter generik terbukti menghasilkan angka yang sama (Sesi A2a), lalu **dihapus** bersama loader lama (`load_xes`/`prepare_dataframe`), `overview.py`, dan `result.py`. Versi lama tetap tersimpan di tag `tahap1-final`.
+- Log sintetis `data/synthetic_edge_cases.xes` di-commit dan dibuka lewat Import biasa. Generator `tests/synthetic_log.py` wajib diberi path output (tidak pernah menimpa file secara default). **Jangan mengubah isi log sintetis** (angka-angkanya dikunci test dan checklist); kalau test butuh kasus lain, buat fixture terpisah di `tests/`.
 - Definisi operasional Tahap 1: stable sort per timestamp; durasi case = event terakhir − pertama (hari) dari event case itu **di log aktif**. Filter level case (mandatory, forbidden, endpoints discard, follower, variation, performance, timeframe, case subset) mempertahankan trace utuh, sehingga durasinya sama dengan trace utuh seperti definisi Tahap 1. Filter level event (Attribute keep selected) memangkas trace, sehingga durasi ikut berubah (perilaku Disco). 11.15/11.18 hanya menghitung event `lifecycle:transition == complete`; resource kosong dibuang.
 
 ## 8. Regression target (BPIC17 harus tetap menghasilkan angka ini lewat filter)
 | Soal | Resep filter | Target |
 |---|---|---|
 | 11.7 A/B | tanpa filter | 31.509 case; mean 21,90 hari |
-| 11.7 C | Attribute mandatory (aktivitas soal C, cek `analyze_117`) | 17.228 case; 18,13 hari |
-| 11.7 D | Attribute mandatory (aktivitas soal D) | 3.720 case; 16,88 hari |
-| 11.7 E | Endpoints discard, end = O_Cancelled | 4.436 case; 23,51 hari |
-| 11.15 | Keep selected complete → Follower eventually `W_Assess potential fraud` → sama | 13 case |
-| 11.18 | Keep selected complete → Follower eventually (aktivitas sesuai `analyze_1118`), resource sama & tidak kosong | 3 case |
-| 11.22 | Follower eventually O_Cancelled → O_Accepted | 902 case (2,86%) |
+| 11.7 C | Attribute mandatory `concept:name` = `O_Accepted` | 17.228 case; 18,13 hari |
+| 11.7 D | Attribute mandatory `concept:name` = `O_Refused` | 3.720 case; 16,88 hari |
+| 11.7 E | Endpoints discard pada `concept:name`: start = semua, end = `O_Cancelled` | 4.436 case; 23,51 hari |
+| 11.15 | Attribute keep selected `lifecycle:transition` = `complete` → Follower eventually `W_Assess potential fraud` → `W_Assess potential fraud` (**aktivitas sama, tanpa syarat atribut**) | 13 case |
+| 11.18 | Resep 11.15 + syarat atribut `org:resource` **sama** (pasangan dengan resource kosong diabaikan) | 3 case |
+| 11.22 | Follower eventually `O_Cancelled` → `O_Accepted` | 902 case (2,86%) |
 
-Regression test otomatis memakai log sintetis (`tests/`). Angka BPIC17 diverifikasi lewat `scripts/inspect_log.py` (dan manual di GUI) lalu dicatat di `docs/progress.md`.
+Ejaan nilai mengikuti log asli (case-sensitive): `W_Assess potential fraud` dengan huruf kecil. Pola 11.18 sama dengan solusi Disco di materi (follower fraud → fraud dengan resource sama); *keep selected* complete membuat angkanya sama dengan Celonis (13 dan 3).
+
+Resep disimpan sebagai JSON di `docs/resep/` (hanya untuk `inspect_log.py --filters` dan dokumentasi, tidak dimuat GUI). Regression test otomatis (`tests/test_recipes.py`) memuat resep itu dan menerapkannya ke log sintetis dengan himpunan case ID + durasi terkunci. Angka BPIC17 diverifikasi lewat `scripts/inspect_log.py --filters` (dan manual di GUI) lalu dicatat di `docs/progress.md` dan README.
