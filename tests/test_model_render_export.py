@@ -229,3 +229,60 @@ def test_overwrite_existing_files(tmp_path):
         fn(r, str(p))
         assert p.read_bytes() != b"lama"
     assert sorted(os.listdir(tmp_path)) == ["m.png", "m.pnml", "m.svg"]
+
+
+def test_default_model_filename():
+    f = model_export.default_model_filename
+    assert f("sepsis_cases.xes.gz", "inductive", "svg") == "sepsis_cases_inductive.svg"
+    assert f(r"C:\data\Log.XES", "alpha", "pnml") == "Log_alpha.pnml"
+    assert f(None, "alpha", "json") == "log_alpha_run.json"
+    with pytest.raises(ValueError):
+        f("x.xes", "alpha", "bmp")
+
+
+@needs_dot
+def test_export_model_dispatch(tmp_path):
+    r = _result()
+    for fmt in model_export.MODEL_FORMATS:
+        path = str(tmp_path / model_export.default_model_filename("fixture.xes", "inductive", fmt))
+        assert model_export.export_model(r, fmt, path) == os.path.getsize(path)
+    assert sorted(os.listdir(tmp_path)) == ["fixture_inductive.png", "fixture_inductive.pnml",
+                                            "fixture_inductive.svg", "fixture_inductive_run.json"]
+
+
+# ==================================================================== inspect_log.py --discover
+def _inspect_log():
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(root, "scripts"))
+    import inspect_log
+    return inspect_log, os.path.join(root, "data", "synthetic_edge_cases.xes")
+
+
+@needs_dot
+def test_inspect_log_discover_render(tmp_path, capsys):
+    inspect_log, synthetic = _inspect_log()
+    out = tmp_path / "render"
+    assert inspect_log.main([synthetic, "--discover", "alpha", "--discover", "inductive", "--render", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "== Discovery: Alpha Miner ==" in text and "== Discovery: Inductive Miner ==" in text
+    assert "Tanda tangan  : places=" in text
+    assert sorted(os.listdir(out)) == sorted(model_export.default_model_filename("synthetic_edge_cases.xes", a, f)
+                                             for a in ALGOS for f in model_export.MODEL_FORMATS)
+
+
+def test_inspect_log_discover_empty_log(tmp_path, capsys):
+    inspect_log, synthetic = _inspect_log()
+    flt = tmp_path / "nol.json"
+    flt.write_text(json.dumps({"schema": "ProcessMiningAnalyzer.filter_stack", "version": 1, "filters": [
+        {"type": "performance", "mode": "events", "params": {"min": 10 ** 6, "max": None}}]}), encoding="utf-8")
+    out = tmp_path / "render"
+    assert inspect_log.main([synthetic, "--filters", str(flt), "--discover", "alpha", "--render", str(out)]) == 0
+    assert "DISCOVERY TIDAK DIJALANKAN" in capsys.readouterr().out
+    assert not out.exists()
+
+
+def test_inspect_log_render_requires_discover(tmp_path):
+    inspect_log, synthetic = _inspect_log()
+    with pytest.raises(SystemExit):
+        inspect_log.main([synthetic, "--render", str(tmp_path)])

@@ -26,6 +26,20 @@ SCHEMA_VERSION = 1
 APP_NAME = "ProcessMiningAnalyzer"
 
 
+MODEL_FORMATS = {"svg": "SVG", "png": "PNG", "pnml": "PNML", "json": "Ringkasan run (JSON)"}
+
+
+def default_model_filename(log_filename: str | None, algorithm: str, fmt: str) -> str:
+    """'sepsis_cases.xes.gz' + 'inductive' + 'svg' -> 'sepsis_cases_inductive.svg' (json: '..._run.json')."""
+    if fmt not in MODEL_FORMATS:
+        raise ValueError(f"Format tidak dikenal: {fmt!r}")
+    stem = os.path.basename(log_filename or "log")
+    for ext in (".gz", ".xes"):
+        if stem.lower().endswith(ext):
+            stem = stem[: -len(ext)]
+    return f"{stem}_{algorithm}_run.json" if fmt == "json" else f"{stem}_{algorithm}.{fmt}"
+
+
 class ModelExportError(Exception):
     """Model tidak bisa diekspor dalam format yang diminta (mis. gambar belum tersedia)."""
 
@@ -127,6 +141,17 @@ def run_summary(result, environment: dict | None = None) -> dict:
 
 def run_summary_json(result, environment: dict | None = None) -> str:
     return json.dumps(run_summary(result, environment), indent=2, ensure_ascii=False)
+
+
+WRITERS = {"svg": lambda r, p: write_svg(r, p), "png": lambda r, p: write_png(r, p),
+           "pnml": lambda r, p: write_pnml(r, p), "json": lambda r, p: write_run_summary(r, p)}
+
+
+def export_model(result, fmt: str, path: str) -> int:
+    """Ekspor model dalam `fmt` (svg/png/pnml/json) ke `path`. Return ukuran byte."""
+    if fmt not in WRITERS:
+        raise ValueError(f"Format tidak dikenal: {fmt!r}")
+    return WRITERS[fmt](result, path)
 
 
 def write_run_summary(result, path: str, environment: dict | None = None) -> int:

@@ -257,3 +257,44 @@ Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
 - Script verifikasi yang keluar saat worker background masih jalan mencetak `RuntimeError: Signal source has been deleted`. Ini terjadi saat proses ditutup, bukan saat aplikasi dipakai.
 
 **Langkah berikutnya:** sesi B (discovery Alpha/Inductive Miner + viewer Petri net) di atas log aktif.
+
+## Sesi B-1 — 2026-12-02
+**Scope:** langkah 1–4 brief B (dipotong setelah langkah 4, lalu push): `CLAUDE.md`, modul discovery headless, render & ekspor model, `inspect_log.py --discover` + verifikasi data asli. Langkah 5–8 (tab Discovery + viewer, menu ekspor model, penutupan aplikasi, ukur GUI, README) → B-2.
+
+**Perubahan:**
+- `57caa54` `CLAUDE.md` versi pemilik repo (revisi kedua: §2.8 proyeksi kolom standar, §6 Discovery / Ekspor model / Proses berjalan).
+- `19adf3b` `analyzer/discovery.py`: `pm4py_input(df)` (proyeksi publik `case:concept:name`, `concept:name`, `time:timestamp`; dipakai juga evaluasi sesi C), `ALGORITHMS` (Alpha default; IM `noise_threshold=0.0` eksplisit), `discover()` → `DiscoveryResult` (net, im, fm, `RunRecord`), `EmptyLogError` (0 case, PM4Py tidak dipanggil), `net_counts`, `marking_text`, `structure_signature` (jumlah, label terurut, token im/fm, hash WL `iterations=8`, tanpa nama place/transition). Fixture `tests/discovery_fixtures.py`.
+- `0e4c069` `analyzer/petri_render.py`: visualizer PM4Py → `Digraph.source` (DOT) → `dot -Tsvg` / `-Tpng -Gdpi=150` lewat stdin/stdout (tanpa file sementara, `CREATE_NO_WINDOW`); `RenderError`; `graphviz_version()` dari `dot -V`; `render_model()` mengisi DOT/SVG/waktu render atau `render_error` tanpa menyentuh model. `analyzer/model_export.py`: SVG, PNG 150 dpi, PNML (`pm4py.write_pnml`), ringkasan run JSON `ProcessMiningAnalyzer.run_summary` v1 (`app`, `environment` {python, pm4py, graphviz}, `run`, `log` + filter stack, `timing_seconds`, `model` + `signature`, `render`, `evaluation: null`); tulis ke `.part` lalu rename.
+- Commit langkah 4: `scripts/inspect_log.py --discover ALG` (boleh diulang, satu parse untuk dua algoritma) `[--render DIR]`; `model_export.default_model_filename` (`sepsis_cases_inductive.svg`, `…_run.json`) + `export_model`; entri ini.
+
+**Hasil test:** `python -m pytest -v` → **486 passed**, 0 failed (426 lama + 37 discovery + 23 render/ekspor/CLI).
+
+**Hasil di data asli** (`inspect_log.py --discover alpha --discover inductive --render DIR`, folder uji di scratch, sudah dihapus):
+| Log | Alg. | Place | Transition (berlabel + silent) | Arc | Tanpa arc masuk / keluar | Marking | Discovery | Render (DOT+SVG) | SVG / PNG |
+|---|---|---|---|---|---|---|---|---|---|
+| Sepsis 1.050 case / 15.214 event | Alpha | 6 | 16 (16 + 0) | 34 | 6 / 2 | `start: 1` → `end: 1` | 0,035 s | 0,46 s | 20,1 KB / 248 KB (2035×1460 px) |
+| | IM | 39 | 50 (16 + 34) | 116 | 0 / 0 | `source: 1` → `sink: 1` | 0,54 s | 0,50 s | 60,2 KB / 585 KB (5304×2233 px) |
+| Sepsis + Timeframe contained 2014 + event ≥ 10 (594 case / 10.458 event) | Alpha | 6 | 16 (16 + 0) | 28 | 6 / 4 | `start: 1` → `end: 1` | 0,020 s | 0,48 s | – |
+| | IM | 36 | 46 (16 + 30) | 108 | 0 / 0 | `source: 1` → `sink: 1` | 0,37 s | 0,43 s | – |
+| BPIC17 31.509 case / 1.202.267 event | Alpha | 12 | 26 (26 + 0) | 55 | 17 / 6 | `start: 1` → `end: 1` | 2,95 s | 0,55 s | 32,5 KB / 281 KB (2402×1685 px) |
+| | IM | 55 | 87 (26 + 61) | 184 | 0 / 0 | `source: 1` → `sink: 1` | **86,3 s** | 0,56 s | 98,8 KB / 986 KB (14991×1850 px) |
+- **Sepsis dua kali di proses terpisah**: tanda tangan struktur (jumlah, label, token, hash WL) **identik** untuk Alpha dan IM. PNML proses ke-2 dibaca ulang `pm4py.read_pnml` → tanda tangan = JSON proses ke-1. SVG valid di `QSvgRenderer` (Alpha 977×701, IM 2546×1072 pt).
+- Sepsis + filter: ringkasan JSON memuat `log.filter_stack` (2 filter), `cases` 594, `revision` 2.
+- BPIC17: parse 86,7 s (sekali, kedua algoritma dalam satu proses, tanpa cache); persiapan 0,14 s; PNG IM 150 dpi 1,4 s. Render tidak jadi masalah; yang mahal hanya discovery IM.
+- Waktu render ±0,4–0,5 s didominasi start-up `dot` (log sintetis pun 0,41 s).
+
+**Checklist uji manual** (Command Prompt, dari folder repo; GUI Discovery belum ada di B-1):
+- Lakukan: `python scripts\inspect_log.py data\synthetic_edge_cases.xes --discover alpha --discover inductive`. Cek: Alpha "Net : 7 place, 7 transition (7 berlabel + 0 silent), 15 arc", "Tanpa arc : 2 transition tanpa arc masuk, 0 tanpa arc keluar", "Marking : initial [start: 1]  final [end: 1]"; IM "14 place, 20 transition (7 berlabel + 13 silent), 42 arc", "initial [source: 1]  final [sink: 1]".
+- Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --discover alpha --discover inductive --render %TEMP%\pma_render`. Cek: angka sama dengan tabel (Alpha 6/16/34, IM 39/50 (16 + 34)/116), 8 file di `%TEMP%\pma_render` (`sepsis_cases_alpha.svg/.png/.pnml`, `sepsis_cases_alpha_run.json`, idem `inductive`). Buka SVG/PNG di viewer gambar: place, transition berlabel, transisi silent (kotak hitam), token di place awal terlihat. Jalankan perintah yang sama sekali lagi: baris "Tanda tangan" (termasuk `wl=…`) sama persis.
+- Lakukan: `python -c "import pm4py; n,i,f=pm4py.read_pnml(r'%TEMP%\pma_render\sepsis_cases_inductive.pnml'); print(len(n.places), len(n.transitions), len(n.arcs), i, f)"`. Cek: `39 50 116`, marking `['source:1']` / `['sink:1']`.
+- Lakukan: buka `%TEMP%\pma_render\sepsis_cases_inductive_run.json` di editor teks. Cek: `"schema": "ProcessMiningAnalyzer.run_summary"`, `"version": 1`, `environment` berisi versi Python/PM4Py/Graphviz, `"parameters": {"noise_threshold": 0.0}`, `"filter_stack"` dengan `"filters": []`, `"evaluation": null`. Hapus folder `%TEMP%\pma_render` sesudahnya.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- `app.version` diisi `analyzer.__version__` ("1.0.0", yang sudah tampil di dialog Tentang). Kalau ini belum dianggap versi resmi, ubah ke `null`.
+- Hash WL networkx meng-encode atribut sebagai ASCII: label non-ASCII sempat crash. Label kini di-escape lewat `json.dumps` (juga mencegah label "tau" bentrok dengan transisi silent). Ada test-nya.
+- `model.signature` di JSON memakai `StructureSignature.to_dict()` lengkap (termasuk jumlah place/transition/arc dan token), sedikit lebih dari skema rencana, supaya run beda proses bisa dibandingkan langsung dari JSON.
+- Layout SVG/PNG berbeda antar-proses walau struktur sama (Sepsis Alpha 20.093 vs 20.521 byte). Penyebab yang mungkin: urutan iterasi set PM4Py. Jangan janjikan gambar byte-identik.
+- Model Alpha "aneh" (transisi tanpa arc masuk/keluar: Sepsis 6/2, BPIC17 17/6) adalah keluaran PM4Py apa adanya.
+- IM BPIC17 86 s tanpa tombol batal (sesuai keputusan); di B-2 status bar menampilkan waktu berjalan.
+
+**Langkah berikutnya:** B-2 (langkah 5–8): tab Discovery + viewer generik, state model di controller (dikosongkan saat log aktif berubah / awal run), menu **File → Ekspor → Model ▸**, penutupan aplikasi saat worker berjalan (tanpa job baru selama `_closing`), ukur GUI offscreen, README, checklist GUI, push.

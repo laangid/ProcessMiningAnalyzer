@@ -9,6 +9,7 @@ Pemakaian:
                                   [--timestamp KOL] [--resource KOL]
                                   [--filters FILE] [--stats] [--export DIR]
                                   [--export-xes FILE]
+                                  [--discover {alpha,inductive} ...] [--render DIR]
 Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
 "--resource none" memaksa resource tidak dipetakan.
 --filters FILE: terapkan filter stack dari file JSON (format analyzer.filters, mis.
@@ -20,6 +21,11 @@ Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
                 (fungsi ekspor yang sama dengan GUI).
 --export-xes FILE: tulis log aktif (setelah --filters bila ada) ke FILE .xes / .xes.gz
                 (analyzer.xes_export, fungsi yang sama dengan GUI); cetak waktu dan ukuran.
+--discover ALG: jalankan discovery (analyzer.discovery, fungsi yang sama dengan GUI) atas log
+                aktif; boleh diulang (--discover alpha --discover inductive) agar log cukup
+                di-parse sekali. Cetak catatan run + tanda tangan struktur.
+--render DIR  : (dengan --discover) render DOT -> SVG dan tulis SVG, PNG 150 dpi, PNML, dan
+                ringkasan run JSON ke DIR; cetak waktu dan ukuran.
 Jumlah atribut level log dicetak; atribut pma:* (dari ekspor XES aplikasi ini) dicetak isinya.
 """
 
@@ -38,6 +44,10 @@ if hasattr(sys.stdout, "reconfigure"):   # karakter seperti "→" tidak membuat 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from analyzer import core  # noqa: E402
+from analyzer.discovery import ALGORITHMS, EmptyLogError, discover  # noqa: E402
+from analyzer.model_export import MODEL_FORMATS, default_model_filename, export_model  # noqa: E402
+from analyzer.model_export import ModelExportError, environment_info  # noqa: E402
+from analyzer.petri_render import render_model  # noqa: E402
 from analyzer.filters import FilterError, load_stack  # noqa: E402
 from analyzer.export import EMPTY_LOG_MESSAGE, EXPORT_KINDS, default_filename, export_kind  # noqa: E402
 from analyzer.formatting import fmt_days, fmt_int, fmt_pct, fmt_seconds  # noqa: E402
@@ -57,7 +67,12 @@ def main(argv=None) -> int:
     p.add_argument("--stats", action="store_true", help="cetak statistik log aktif")
     p.add_argument("--export", metavar="DIR", help="tulis ketiga CSV ke folder DIR")
     p.add_argument("--export-xes", metavar="FILE", help="tulis log aktif ke FILE .xes / .xes.gz")
+    p.add_argument("--discover", action="append", choices=list(ALGORITHMS), metavar="ALG",
+                   help="jalankan discovery atas log aktif (alpha / inductive; boleh diulang)")
+    p.add_argument("--render", metavar="DIR", help="dengan --discover: tulis SVG, PNG, PNML, JSON ke DIR")
     args = p.parse_args(argv)
+    if args.render and not args.discover:
+        p.error("--render membutuhkan --discover")
 
     stack = None
     if args.filters:
@@ -140,6 +155,10 @@ def main(argv=None) -> int:
             for w in res.warnings:
                 print("  PERINGATAN:", w)
 
+    for algorithm in args.discover or ():
+        if run_discovery(session, raw.filename, algorithm, args.render) != 0:
+            return 1
+
     if not (args.stats or args.export):
         return 0
     stats = compute_log_stats(session.active, resource_mapped=session.mapping.resource is not None,
@@ -159,6 +178,52 @@ def main(argv=None) -> int:
             print(f"{EXPORT_KINDS[kind][1]:<14}: {fmt_int(res.n_rows)} baris, {fmt_seconds(res.seconds)} -> {path}")
             for w in res.warnings:
                 print("  PERINGATAN:", w)
+    return 0
+
+
+def run_discovery(session: LogSession, source: str, algorithm: str, render_dir: str | None) -> int:
+    """Discovery + (opsional) render & ekspor model, lewat modul yang sama dengan GUI."""
+    print()
+    print(f"== Discovery: {ALGORITHMS[algorithm].label} ==")
+    try:
+        res = discover(session.active, algorithm, source_name=source, filters=session.filters,
+                       revision=session.revision)
+    except EmptyLogError as exc:
+        print("DISCOVERY TIDAK DIJALANKAN:", exc)
+        return 0
+    if render_dir:
+        render_model(res)
+    rec, c = res.record, res.record.counts
+    print(f"Algoritma     : {rec.algorithm_label} ({rec.pm4py_function}), parameter: {rec.params_text()}")
+    print(f"Log aktif     : {rec.source_name}, {fmt_int(rec.cases)} case, {fmt_int(rec.events)} event, "
+          f"revision {rec.revision}, {fmt_int(len(rec.filter_stack['filters']))} filter")
+    print(f"Waktu run     : {rec.started_at_text()}  (PM4Py {rec.pm4py_version})")
+    print(f"Net           : {fmt_int(c.places)} place, {fmt_int(c.transitions)} transition "
+          f"({fmt_int(c.labeled_transitions)} berlabel + {fmt_int(c.silent_transitions)} silent), "
+          f"{fmt_int(c.arcs)} arc")
+    print(f"Tanpa arc     : {fmt_int(c.transitions_without_input)} transition tanpa arc masuk, "
+          f"{fmt_int(c.transitions_without_output)} tanpa arc keluar")
+    print(f"Marking       : initial [{rec.initial_marking}]  final [{rec.final_marking}]")
+    render_txt = "-" if rec.render_s is None else fmt_seconds(rec.render_s, 3)
+    print(f"Waktu         : persiapan {fmt_seconds(rec.preparation_s, 3)}, discovery "
+          f"{fmt_seconds(rec.discovery_s, 3)}, render {render_txt}")
+    print(f"Tanda tangan  : {rec.signature.text()}")
+    if not render_dir:
+        return 0
+    if res.render_error:
+        print("RENDER GAGAL  :", res.render_error)
+    os.makedirs(render_dir, exist_ok=True)
+    env = environment_info()
+    print(f"Lingkungan    : Python {env['python']}, Graphviz {env['graphviz'] or 'tidak ada'}")
+    for fmt in MODEL_FORMATS:
+        path = os.path.join(render_dir, default_model_filename(source, algorithm, fmt))
+        t0 = time.perf_counter()
+        try:
+            size = export_model(res, fmt, path)
+        except ModelExportError as exc:
+            print(f"  {fmt.upper():<5}: GAGAL - {exc}")
+            continue
+        print(f"  {fmt.upper():<5}: {fmt_int(size)} byte, {fmt_seconds(time.perf_counter() - t0, 3)} -> {path}")
     return 0
 
 
