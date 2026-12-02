@@ -745,3 +745,211 @@ class FollowerFilter(LogFilter):
         return cls(mode=mode, reference=_decode_list(params["reference"], f"{where} reference"),
                    follower=_decode_list(params["follower"], f"{where} follower"),
                    condition_column=col, relation=rel)
+
+
+# ================================================================ helper waktu per case
+_I64_MAX = np.iinfo(np.int64).max
+_I64_MIN = np.iinfo(np.int64).min
+
+
+def to_utc(ts) -> pd.Timestamp | None:
+    """Nilai datetime apa pun -> pd.Timestamp UTC (tanpa zona dianggap UTC). None/NaT -> None."""
+    if ts is None or ts is EMPTY:
+        return None
+    try:
+        t = pd.Timestamp(ts)
+    except (TypeError, ValueError) as exc:
+        raise FilterError(f"Nilai {ts!r} bukan datetime.") from exc
+    if pd.isna(t):
+        return None
+    return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+
+
+def ts_text(ts) -> str:
+    """Timestamp UTC untuk deskripsi filter: detik, plus milidetik/mikrodetik bila tidak nol."""
+    t = to_utc(ts)
+    if t is None:
+        return "-"
+    base = t.strftime("%Y-%m-%d %H:%M:%S")
+    us = t.microsecond
+    if t.nanosecond or us % 1000:
+        return f"{base}.{us:06d}"
+    return f"{base}.{us // 1000:03d}" if us else base
+
+
+def _ts_ns(ts: pd.Timestamp) -> int:
+    return int(ts.as_unit("ns").value)
+
+
+def times_ns(df: pd.DataFrame) -> np.ndarray:
+    """Timestamp per baris sebagai int64 nanodetik UTC."""
+    s = pd.to_datetime(df[TIME_COL], utc=True)
+    return s.dt.tz_localize(None).dt.as_unit("ns").to_numpy().view(np.int64)
+
+
+def case_time_bounds(df: pd.DataFrame) -> tuple:
+    """(kode case per baris, waktu mulai per kode, waktu selesai per kode), int64 ns UTC.
+
+    Mulai/selesai = timestamp terkecil/terbesar case di DataFrame ini (log input filter).
+    """
+    codes = case_codes(df)
+    n_cases = int(codes.max()) + 1 if len(codes) else 0
+    t = times_ns(df)
+    start = np.full(n_cases, _I64_MAX, dtype=np.int64)
+    end = np.full(n_cases, _I64_MIN, dtype=np.int64)
+    np.minimum.at(start, codes, t)
+    np.maximum.at(end, codes, t)
+    return codes, start, end
+
+
+def _check_int(x, where: str, name: str) -> int:
+    if isinstance(x, bool) or not isinstance(x, int):
+        raise FilterError(f"{where}: '{name}' harus bilangan bulat.")
+    return x
+
+
+# ================================================================ Timeframe
+@register
+@dataclass(frozen=True)
+class TimeframeFilter(LogFilter):
+    """Timeframe [level case], dihitung atas log input filter. Rentang case [s, e] = timestamp
+    event pertama/terakhir case; batas filter [a, b] UTC, INKLUSIF di kedua ujung:
+
+    contained    : a <= s dan e <= b (case seluruhnya di dalam rentang)
+    intersecting : s <= b dan e >= a (rentang case beririsan dengan rentang filter)
+    started      : a <= s <= b
+    completed    : a <= e <= b
+    Tanpa mode trim (case utuh dipertahankan/dibuang).
+    Implementasi pandas/NumPy. PM4Py filter_time_range 'traces_contained' identik (inklusif)
+    dan dipakai sebagai pembanding di test; 'traces_intersecting' PM4Py memakai batas ketat
+    (min < b dan max > a), jadi berbeda untuk case yang menyentuh batas persis.
+    """
+    TYPE: ClassVar[str] = "timeframe"
+    TITLE: ClassVar[str] = "Timeframe"
+    MODES: ClassVar[dict] = {"contained": "contained", "intersecting": "intersecting",
+                             "started": "started", "completed": "completed"}
+
+    start: pd.Timestamp | None = None
+    end: pd.Timestamp | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "start", to_utc(self.start))
+        object.__setattr__(self, "end", to_utc(self.end))
+
+    def describe(self) -> str:
+        return f"Timeframe {self.mode_label} · {ts_text(self.start)} – {ts_text(self.end)} UTC"
+
+    def problems(self, df):
+        out = super().problems(df)
+        if self.start is None:
+            out.append("Batas awal belum diisi.")
+        if self.end is None:
+            out.append("Batas akhir belum diisi.")
+        if self.start is not None and self.end is not None and self.start > self.end:
+            out.append(f"Batas awal ({ts_text(self.start)}) sesudah batas akhir ({ts_text(self.end)}).")
+        return out
+
+    def notes(self, df):
+        if not len(df) or self.start is None or self.end is None:
+            return []
+        _codes, s, e = case_time_bounds(df)
+        lo, hi = int(s.min()), int(e.max())
+        a, b = _ts_ns(self.start), _ts_ns(self.end)
+        rng = f"{ts_text(pd.Timestamp(lo, tz='UTC'))} – {ts_text(pd.Timestamp(hi, tz='UTC'))} UTC"
+        if b < lo or a > hi:
+            return [f"Rentang filter di luar rentang log input filter ini ({rng}): tidak ada case yang lolos."]
+        if a <= lo and b >= hi:
+            return [f"Rentang filter mencakup seluruh log input filter ini ({rng}): tidak membuang case."]
+        return []
+
+    def case_keep(self, df) -> tuple:
+        codes, s, e = case_time_bounds(df)
+        a, b = _ts_ns(self.start), _ts_ns(self.end)
+        if self.mode == "contained":
+            keep = (s >= a) & (e <= b)
+        elif self.mode == "intersecting":
+            keep = (s <= b) & (e >= a)
+        elif self.mode == "started":
+            keep = (s >= a) & (s <= b)
+        else:
+            keep = (e >= a) & (e <= b)
+        return codes, keep
+
+    def apply(self, df):
+        if not len(df):
+            return df
+        codes, keep = self.case_keep(df)
+        return df[rows_of_cases(codes, keep)]
+
+    def params(self):
+        return {"start": encode_value(self.start) if self.start is not None else None,
+                "end": encode_value(self.end) if self.end is not None else None}
+
+    @classmethod
+    def from_params(cls, mode, params):
+        where = cls.TITLE
+        _check_keys(params, {"start", "end"}, where=where)
+        out = {}
+        for k in ("start", "end"):
+            v = params[k]
+            if v is None:
+                out[k] = None
+                continue
+            ts = decode_value(v)
+            if not isinstance(ts, pd.Timestamp):
+                raise FilterError(f"{where}: '{k}' harus {{\"$datetime\": \"<ISO 8601>\"}} atau null.")
+            out[k] = ts
+        return cls(mode=mode, **out)
+
+
+# ================================================================ Case subset
+@register
+@dataclass(frozen=True)
+class CaseSubsetFilter(LogFilter):
+    """Case subset [level case]: N case pertama menurut waktu mulai (event pertama di log input
+    filter) naik, tie-break case ID (dibandingkan sebagai teks). Deterministik. Bukan filter
+    Disco; dipakai untuk subset bila discovery di log penuh gagal.
+    """
+    TYPE: ClassVar[str] = "case_subset"
+    TITLE: ClassVar[str] = "Case subset"
+    MODES: ClassVar[dict] = {"first_by_start": "N case pertama menurut waktu mulai"}
+
+    n: int = 0
+
+    def describe(self) -> str:
+        return f"Case subset · {fmt_int(self.n)} case pertama menurut waktu mulai (tie-break case ID)"
+
+    def problems(self, df):
+        out = super().problems(df)
+        if isinstance(self.n, bool) or not isinstance(self.n, (int, np.integer)):
+            out.append("N harus bilangan bulat.")
+        elif self.n <= 0:
+            out.append("N harus lebih dari 0.")
+        return out
+
+    def notes(self, df):
+        n_cases = int(df[CASE_COL].nunique()) if len(df) else 0
+        if isinstance(self.n, (int, np.integer)) and self.n >= n_cases:
+            return [f"N ({fmt_int(self.n)}) ≥ jumlah case di log input filter ini ({fmt_int(n_cases)}): "
+                    "tidak membuang case."]
+        return []
+
+    def apply(self, df):
+        if not len(df):
+            return df
+        codes, s, _e = case_time_bounds(df)
+        first, _last = first_last_rows(codes)
+        order = pd.DataFrame({"start": s, "case": df[CASE_COL].iloc[first].astype(str).to_numpy()}) \
+            .sort_values(["start", "case"], kind="mergesort").index.to_numpy()
+        keep = np.zeros(len(s), dtype=bool)
+        keep[order[:int(self.n)]] = True
+        return df[rows_of_cases(codes, keep)]
+
+    def params(self):
+        return {"n": int(self.n)}
+
+    @classmethod
+    def from_params(cls, mode, params):
+        where = cls.TITLE
+        _check_keys(params, {"n"}, where=where)
+        return cls(mode=mode, n=_check_int(params["n"], where, "n"))
