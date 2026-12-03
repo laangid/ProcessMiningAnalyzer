@@ -32,6 +32,7 @@ from analyzer.xes_export import default_xes_filename, export_xes
 from . import worker
 from .cases_view import CasesView
 from .discovery_view import DiscoveryView
+from .evaluation_view import EvaluationView
 from .filter_bar import FilterBar
 from .filter_dialog import FilterDialog
 from .import_view import ImportView
@@ -121,7 +122,12 @@ class MainWindow(QMainWindow):
         if name == "Discovery":
             self.discovery_view = DiscoveryView(self.controller)
             self.discovery_view.export_requested.connect(self.export_model)
+            self.discovery_view.evaluation_requested.connect(
+                lambda: self.tabs.setCurrentIndex(TABS.index("Evaluation")))
             return self.discovery_view
+        if name == "Evaluation":
+            self.evaluation_view = EvaluationView(self.controller)
+            return self.evaluation_view
         return PlaceholderPage(name, NEXT_SESSION, self.controller)
 
     # ================================================================ menu

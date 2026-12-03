@@ -84,8 +84,57 @@ def info_html(result) -> str:
     return "<br>".join(rows).replace("<br><hr><br>", "<hr>")
 
 
+def zoom_toolbar(viewer: GraphViewer):
+    """Toolbar zoom untuk GraphViewer. Return (layout, (−, +, Fit, 100%))."""
+    bar = QHBoxLayout()
+    buttons = []
+    for text, slot, tip in (("−", viewer.zoom_out, "Perkecil"), ("+", viewer.zoom_in, "Perbesar"),
+                            ("Fit", viewer.fit, "Seluruh model muat di layar"),
+                            ("100%", viewer.zoom_100, "Ukuran asli (100%)")):
+        b = QPushButton(text)
+        b.clicked.connect(slot)
+        b.setToolTip(tip)
+        bar.addWidget(b)
+        buttons.append(b)
+    lbl = QLabel()
+    lbl.setMinimumWidth(80)
+    bar.addWidget(lbl)
+    hint = QLabel("Roda mouse: zoom · drag: geser")
+    hint.setStyleSheet("color:#777")
+    bar.addStretch(1)
+    bar.addWidget(hint)
+    viewer.zoom_changed.connect(lambda s: lbl.setText(f"Zoom {fmt_dec(s * 100, 0)}%"))
+
+    def content(has: bool) -> None:
+        for b in buttons:
+            b.setEnabled(has)
+        if not has:
+            lbl.setText("")
+    viewer.content_changed.connect(content)
+    content(viewer.has_content)
+    return bar, tuple(buttons)
+
+
+def show_model(viewer: GraphViewer, controller: SessionController) -> None:
+    """Gambar model aktif (SVG / PNG fallback), atau pesan status bila tidak ada / render gagal."""
+    m = controller.model
+    if m is None:
+        viewer.clear(controller.model_message.split("\n\n")[0])  # tanpa traceback di tengah viewer
+    elif m.svg is not None and viewer.set_svg(m.svg):
+        pass
+    elif controller.model_png is not None and viewer.set_png(
+            controller.model_png, "SVG tidak terbaca oleh QtSvg; ditampilkan sebagai PNG (Graphviz)."):
+        pass
+    elif m.render_error is not None:
+        viewer.clear("Render gagal: " + m.render_error + "\n\nModel dan panel info tetap tersedia; "
+                     "PNML dan ringkasan run (JSON) tetap bisa diekspor.")
+    else:
+        viewer.clear("Gambar model tidak bisa ditampilkan (SVG tidak valid dan PNG tidak tersedia).")
+
+
 class DiscoveryView(QWidget):
     export_requested = Signal(str)   # "png" / "svg" / "pnml" / "json"
+    evaluation_requested = Signal()  # link "→ tab Evaluation"
 
     def __init__(self, controller: SessionController, parent=None):
         super().__init__(parent)
@@ -129,6 +178,11 @@ class DiscoveryView(QWidget):
 
         g_info = QGroupBox("Model")
         il = QVBoxLayout(g_info)
+        self.lbl_eval = QLabel()
+        self.lbl_eval.setWordWrap(True)
+        self.lbl_eval.setMinimumWidth(120)
+        self.lbl_eval.linkActivated.connect(lambda _href: self.evaluation_requested.emit())
+        il.addWidget(self.lbl_eval)
         self.lbl_info = QLabel()
         self.lbl_info.setWordWrap(True)
         self.lbl_info.setTextFormat(Qt.RichText)
@@ -165,30 +219,10 @@ class DiscoveryView(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        bar = QHBoxLayout()
         self.viewer = GraphViewer()
-        self.btn_zoom_out = QPushButton("−")
-        self.btn_zoom_in = QPushButton("+")
-        self.btn_fit = QPushButton("Fit")
-        self.btn_100 = QPushButton("100%")
-        for b, slot, tip in ((self.btn_zoom_out, self.viewer.zoom_out, "Perkecil"),
-                             (self.btn_zoom_in, self.viewer.zoom_in, "Perbesar"),
-                             (self.btn_fit, self.viewer.fit, "Seluruh model muat di layar"),
-                             (self.btn_100, self.viewer.zoom_100, "Ukuran asli (100%)")):
-            b.clicked.connect(slot)
-            b.setToolTip(tip)
-            bar.addWidget(b)
-        self.lbl_zoom = QLabel()
-        self.lbl_zoom.setMinimumWidth(80)
-        bar.addWidget(self.lbl_zoom)
-        hint = QLabel("Roda mouse: zoom · drag: geser")
-        hint.setStyleSheet("color:#777")
-        bar.addStretch(1)
-        bar.addWidget(hint)
+        bar, (self.btn_zoom_out, self.btn_zoom_in, self.btn_fit, self.btn_100) = zoom_toolbar(self.viewer)
         rl.addLayout(bar)
         rl.addWidget(self.viewer, 1)
-        self.viewer.zoom_changed.connect(lambda s: self.lbl_zoom.setText(f"Zoom {fmt_dec(s * 100, 0)}%"))
-        self.viewer.content_changed.connect(self._update_zoom_buttons)
 
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.addWidget(scroll)
@@ -204,6 +238,7 @@ class DiscoveryView(QWidget):
         controller.active_log_changed.connect(self.refresh_log)
         controller.busy_changed.connect(lambda *_: self.update_enabled())
         controller.model_changed.connect(self.refresh_model)
+        controller.evaluation.changed.connect(self.refresh_evaluation)
         self.refresh_log()
         self.refresh_model()
 
@@ -254,11 +289,23 @@ class DiscoveryView(QWidget):
         self.lbl_export_note.setText(note)
         self.lbl_export_note.setVisible(bool(note))
 
-    def _update_zoom_buttons(self, has: bool) -> None:
-        for b in (self.btn_zoom_out, self.btn_zoom_in, self.btn_fit, self.btn_100):
-            b.setEnabled(has)
-        if not has:
-            self.lbl_zoom.setText("")
+    # ---------------------------------------------------------------- status evaluasi
+    def evaluation_status(self) -> str:
+        e = self.controller.evaluation
+        if e.running:
+            return "Evaluasi: sedang berjalan…"
+        if e.failed:
+            return "Evaluasi: gagal → tab Evaluation"
+        if e.result is None:
+            return "Evaluasi: belum dijalankan"
+        ok = sum(m.status == "ok" for m in e.result.metrics.values())
+        word = "dihentikan" if e.result.stopped_by_user else "selesai"
+        return f"Evaluasi: {word} {ok}/{len(e.result.metrics)} → tab Evaluation"
+
+    def refresh_evaluation(self) -> None:
+        text = self.evaluation_status().replace("→ tab Evaluation", "<a href='evaluation'>→ tab Evaluation</a>")
+        self.lbl_eval.setText(text)
+        self.lbl_eval.setVisible(self.controller.model is not None)
 
     # ---------------------------------------------------------------- model
     def refresh_model(self) -> None:
@@ -268,19 +315,8 @@ class DiscoveryView(QWidget):
             text = html.escape(c.model_message).replace("\n", "<br>")
             color = "#a40000" if c.model_failed else "#555"
             self.lbl_info.setText(f"<span style='color:{color}'>{text}</span>")
-            first = c.model_message.split("\n\n")[0]  # tanpa traceback di tengah viewer
-            self.viewer.clear(first)
         else:
             self.lbl_info.setText(info_html(m))
-            if m.svg is not None and self.viewer.set_svg(m.svg):
-                pass
-            elif c.model_png is not None and self.viewer.set_png(
-                    c.model_png, "SVG tidak terbaca oleh QtSvg; ditampilkan sebagai PNG (Graphviz)."):
-                pass
-            elif m.render_error is not None:
-                self.viewer.clear("Render gagal: " + m.render_error +
-                                  "\n\nModel dan panel info tetap tersedia; PNML dan ringkasan run (JSON) "
-                                  "tetap bisa diekspor.")
-            else:
-                self.viewer.clear("Gambar model tidak bisa ditampilkan (SVG tidak valid dan PNG tidak tersedia).")
+        show_model(self.viewer, c)
+        self.refresh_evaluation()
         self.update_enabled()

@@ -160,6 +160,55 @@ def read_fitness(raw) -> dict:
     return {**read_float(raw["log_fitness"]), "details": details}
 
 
+# ==================================================================== terjemahan diagnostik woflan
+# Kalimat persis dari source woflan PM4Py (termasuk typo aslinya); test memeriksa setiap kunci masih
+# ada di modul yang terpasang. Pesan di luar kamus ditampilkan apa adanya.
+SOUNDNESS_TRANSLATIONS = {
+    "Input is ok.": "Input valid.",
+    "There is more than one initial or final marking.": "Ada lebih dari satu initial atau final marking.",
+    "The Petri Net is not PM4Py Petri Net represenatation.": "Petri net bukan representasi Petri net PM4Py.",
+    "There is no sink place.": "Tidak ada sink place.",
+    "There is no source place.": "Tidak ada source place.",
+    "There is more than one source place.": "Ada lebih dari satu source place.",
+    "There is more than one sink place.": "Ada lebih dari satu sink place.",
+    "Petri Net is a not a worflow net.": (
+        "Petri net bukan workflow net (WF-net): WF-net harus punya tepat satu source place dan satu sink "
+        "place, dan setiap place/transition berada di jalur dari source ke sink."),
+    "Petri Net is a workflow net.": "Petri net adalah workflow net.",
+    "Every place is covered by s-components.": "Setiap place tercakup S-component.",
+    "Petri Net is unsound.": (
+        "Petri net tidak sound: ada kemungkinan proses macet (deadlock), menyisakan token, atau punya task "
+        "yang tidak pernah bisa dijalankan."),
+    "There are no uncovered places in uniform invariants.": "Tidak ada place yang tak tercakup uniform invariant.",
+    "There are no uncovered places in weighted invariants.": "Tidak ada place yang tak tercakup weighted invariant.",
+    "No improper coditions.": "Tidak ada kondisi improper.",
+    "There are no dead tasks.": "Tidak ada task mati (dead).",
+    "All tasks are live.": "Semua task live.",
+    "There are non-live tasks.": "Ada task yang tidak live.",
+}
+# kalimat yang diikuti daftar: dicocokkan lewat prefiks persis, daftarnya ditempel apa adanya
+SOUNDNESS_PREFIX_TRANSLATIONS = {
+    "The following places are not covered by an s-component: ": "Place berikut tidak tercakup S-component: ",
+    "Not well-handled pairs are: ": "Pasangan yang tidak well-handled: ",
+    "The following places are uncovered in uniform invariants: ": "Place berikut tidak tercakup uniform invariant: ",
+    "The following places are uncovered in weighted invariants: ": "Place berikut tidak tercakup weighted invariant: ",
+    "Improper WPD. The following are the improper conditions: ": "WPD improper. Kondisi improper: ",
+    "The following sequences are unbounded: ": "Urutan berikut unbounded: ",
+    "The following tasks are dead: ": "Task berikut mati (dead): ",
+    "The following sequences lead to deadlocks: ": "Urutan berikut berujung deadlock: ",
+}
+
+
+def translate_soundness(message: str) -> str | None:
+    """Terjemahan satu pesan diagnostik, atau None bila tidak dikenal."""
+    if message in SOUNDNESS_TRANSLATIONS:
+        return SOUNDNESS_TRANSLATIONS[message]
+    for prefix, translated in SOUNDNESS_PREFIX_TRANSLATIONS.items():
+        if message.startswith(prefix):
+            return translated + message[len(prefix):]
+    return None
+
+
 # ==================================================================== registri
 def _simplicity(log, net, im, fm):
     import pm4py
