@@ -1,0 +1,277 @@
+"""Tab Map (sesi D-2), offscreen.
+
+Hasil worker baru masuk saat event loop diproses, jadi keadaan "tepat setelah perubahan"
+bisa diperiksa deterministik. Selesainya job ditunggu lewat kondisi, bukan sleep tetap.
+"""
+
+import os
+import sys
+import time
+import warnings
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+warnings.filterwarnings("ignore")
+
+import pytest  # noqa: E402
+
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+
+from analyzer import process_map as pm  # noqa: E402
+from analyzer.filters import AttributeFilter  # noqa: E402
+from analyzer.loader import ACT_COL, read_xes_raw  # noqa: E402
+from analyzer.mapping import auto_mapping, normalize  # noqa: E402
+from analyzer.petri_render import RenderError  # noqa: E402
+
+SYNTHETIC = os.path.join(ROOT, "data", "synthetic_edge_cases.xes")
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture(scope="module")
+def raw():
+    return read_xes_raw(SYNTHETIC)
+
+
+def wait_for(app, cond, timeout=30.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.005)
+    app.processEvents()
+    return cond()
+
+
+def load(controller, raw):
+    controller.session.commit(raw, normalize(raw.df, auto_mapping(raw.df.columns)))
+    controller.log_loaded.emit()
+    controller.active_log_changed.emit()
+
+
+@pytest.fixture
+def calls(monkeypatch):
+    """Penghitung panggilan compute_map / activity_ranking / render_dot dari controller."""
+    import gui.map_controller as mc
+    counts = {"compute_map": 0, "activity_ranking": 0, "render_dot": 0}
+    for name in counts:
+        def wrapper(*a, _name=name, _real=getattr(mc, name), **kw):
+            counts[_name] += 1
+            return _real(*a, **kw)
+        monkeypatch.setattr(mc, name, wrapper)
+    return counts
+
+
+@pytest.fixture
+def ctl(app, raw, calls):
+    from gui import worker
+    from gui.map_controller import MapController
+    from gui.session import SessionController
+    c = SessionController()
+    m = MapController(c)
+    load(c, raw)
+    yield m
+    assert wait_for(app, lambda: worker.is_idle() and not c.busy)
+
+
+def ready(app, m):
+    assert wait_for(app, lambda: m.state.kind in ("ready", "error", "empty"))
+    assert m.state.kind == "ready", m.state.text
+    return m.state.shown
+
+
+# ==================================================================== lazy + hitung
+def test_lazy_until_visible(app, ctl, calls):
+    app.processEvents()
+    assert calls["compute_map"] == calls["activity_ranking"] == 0
+    assert ctl.state.shown is None
+    ctl.set_visible(True)
+    assert ctl.state.kind == "computing" and ctl.state.shown is None
+    r = ready(app, ctl)
+    assert (r.k, r.paths_pct, r.metric) == (7, pm.DEFAULT_PATHS_PCT, "frequency")
+    data = pm.compute_map(ctl.session.active, 7)
+    assert r.dot == pm.render_map_dot(pm.apply_paths(data, pm.DEFAULT_PATHS_PCT / 100), "frequency")
+    assert r.svg.lstrip().startswith(b"<?xml")
+
+
+def test_does_not_use_busy_or_touch_model(app, ctl):
+    c = ctl.controller
+    busy = []
+    assert c.run_discovery("alpha")
+    assert wait_for(app, lambda: not c.busy)
+    model = c.model
+    c.busy_changed.connect(lambda b, _m: busy.append(b))
+    ctl.set_visible(True)
+    assert not c.busy
+    ready(app, ctl)
+    assert busy == [] and c.model is model and c.evaluation.result is None
+
+
+# ==================================================================== slider
+def test_paths_and_metric_do_not_recompute(app, ctl, calls):
+    ctl.set_visible(True)
+    first = ready(app, ctl)
+    assert calls["compute_map"] == 1
+    ctl.set_paths(100)
+    # gambar lama tetap tampil selama render karena (revision, k) sama
+    assert ctl.state.kind == "rendering" and ctl.state.shown is first
+    assert ready(app, ctl).paths_pct == 100
+    ctl.set_metric("median")
+    assert ready(app, ctl).metric == "median"
+    assert calls["compute_map"] == 1 and calls["activity_ranking"] == 1
+    assert calls["render_dot"] == 3
+
+
+def test_activities_cache_and_full_paths(app, ctl, calls):
+    ctl.set_visible(True)
+    full = ready(app, ctl)
+    assert ctl.full_paths(full.k) is None                 # k = semua: tidak diulang
+    ctl.set_activities(0)
+    assert ctl.state.kind == "computing" and ctl.state.shown is None
+    assert "(1 dari 7 aktivitas)" in ctl.state.text
+    one = ready(app, ctl)
+    assert one.k == 1 and ctl.full_paths(1) == full.view.data.n_paths
+    ctl.set_activities(100)
+    assert ctl.state.kind == "rendering" and ctl.state.shown is None    # k lain: gambar dikosongkan
+    ready(app, ctl)
+    assert calls["compute_map"] == 2 and calls["activity_ranking"] == 1
+
+
+def test_full_paths_none_without_cached_full_map(app, ctl):
+    ctl.activities_pct = 0
+    ctl.set_visible(True)
+    assert ready(app, ctl).k == 1
+    assert ctl.full_paths(1) is None
+
+
+def test_latest_wins(app, ctl, calls):
+    ctl.set_visible(True)                                 # hitung 100% berjalan
+    ctl.set_activities(0)
+    ctl.set_activities(50)                                # 0% tidak pernah dihitung
+    r = ready(app, ctl)
+    assert r.k == 4
+    assert calls["compute_map"] == 2
+
+
+def test_cache_limit_keeps_full_map(app, ctl, monkeypatch):
+    import gui.map_controller as mc
+    monkeypatch.setattr(mc, "CACHE_LIMIT", 2)
+    ctl.set_visible(True)
+    ready(app, ctl)
+    for pct in (0, 50, 80):
+        ctl.set_activities(pct)
+        ready(app, ctl)
+    assert len(ctl._cache) == 2 and 7 in ctl._cache
+
+
+# ==================================================================== log aktif
+def test_apply_while_computing_discards_old_result(app, ctl, calls):
+    c = ctl.controller
+    ctl.set_visible(True)
+    old_rev = c.session.revision
+    values = ("A_Create Application",)
+    assert c.apply_filters([AttributeFilter(mode="keep_selected", column=ACT_COL, values=values)])
+    seen = []
+    ctl.state_changed.connect(lambda: seen.append(ctl.state.shown))
+    assert wait_for(app, lambda: c.session.revision != old_rev and ctl.state.kind == "ready")
+    assert all(s is None or s.revision == c.session.revision for s in seen)
+    assert ctl.state.shown.view.activities == values
+
+
+def test_log_changed_while_hidden(app, ctl, calls):
+    ctl.set_visible(True)
+    ready(app, ctl)
+    ctl.set_visible(False)
+    assert ctl.controller.apply_filters([])
+    assert wait_for(app, lambda: not ctl.controller.busy)
+    app.processEvents()
+    assert ctl.state.shown is None and calls["compute_map"] == 1      # lazy, peta lama dibuang
+    ctl.set_visible(True)
+    assert ready(app, ctl).revision == ctl.session.revision
+    assert calls["compute_map"] == 2
+
+
+def test_zero_cases_without_pm4py(app, ctl, calls):
+    c = ctl.controller
+    assert c.apply_filters([AttributeFilter(mode="mandatory", column=ACT_COL, values=("tidak ada",))])
+    assert wait_for(app, lambda: not c.busy)
+    assert len(c.session.active) == 0
+    ctl.set_visible(True)
+    assert ctl.state.kind == "empty" and pm.EMPTY_MAP_MESSAGE in ctl.state.text
+    assert calls["compute_map"] == calls["activity_ranking"] == calls["render_dot"] == 0
+
+
+# ==================================================================== error
+def test_render_error_clears_old_map(app, ctl, monkeypatch):
+    import gui.map_controller as mc
+    ctl.set_visible(True)
+    ready(app, ctl)
+
+    def broken(*_a, **_k):
+        raise RenderError("Graphviz 'dot' tidak ditemukan.")
+    monkeypatch.setattr(mc, "render_dot", broken)
+    ctl.set_paths(100)
+    assert wait_for(app, lambda: ctl.state.kind == "error")
+    assert ctl.state.shown is None and "tidak ditemukan" in ctl.state.text
+
+
+def test_compute_error(app, ctl, monkeypatch):
+    import gui.map_controller as mc
+
+    def broken(*_a, **_k):
+        raise ValueError("rusak")
+    monkeypatch.setattr(mc, "compute_map", broken)
+    ctl.set_visible(True)
+    assert wait_for(app, lambda: ctl.state.kind == "error")
+    assert "rusak" in ctl.state.text and "Traceback" not in ctl.state.text
+
+
+# ==================================================================== discovery
+def test_deferred_while_discovery_runs(app, ctl, calls):
+    c = ctl.controller
+    assert c.run_discovery("alpha")
+    ctl.set_visible(True)                                 # busy_kind 'discovery' -> ditunda
+    assert ctl.state.kind == "computing" and "Menunggu discovery" in ctl.state.text
+    assert calls["activity_ranking"] == 0
+    started_while_busy = []
+    ctl.state_changed.connect(lambda: started_while_busy.append(c.busy_kind == "discovery"))
+    r = ready(app, ctl)
+    assert not any(started_while_busy)
+    assert r.k == 7 and calls["compute_map"] == 1
+    assert c.model is not None and c.model.record.algorithm == "alpha"
+
+
+def test_render_deferred_while_discovery_runs(app, ctl, calls):
+    c = ctl.controller
+    ctl.set_visible(True)
+    first = ready(app, ctl)
+    assert c.run_discovery("alpha")
+    ctl.set_paths(100)
+    assert ctl.state.kind == "rendering" and "Menunggu discovery" in ctl.state.text
+    assert ctl.state.shown is first and calls["render_dot"] == 1
+    assert wait_for(app, lambda: not c.busy)
+    assert ready(app, ctl).paths_pct == 100
+    assert calls["render_dot"] == 2
+
+
+# ==================================================================== penutupan
+def test_close_while_computing(app, raw, monkeypatch):
+    import gui.main_window as mw
+    from gui import worker
+    asked = []
+    monkeypatch.setattr(mw.QMessageBox, "question", lambda *a, **k: asked.append(a))
+    w = mw.MainWindow()
+    load(w.controller, raw)
+    w.show()
+    assert wait_for(app, worker.is_idle)
+    w.tabs.setCurrentIndex(mw.TABS.index("Map"))
+    assert not worker.is_idle() and not w.controller.busy
+    w.close()
+    assert w.isVisible()                                  # menunggu job, tanpa konfirmasi
+    assert wait_for(app, lambda: not w.isVisible())
+    assert asked == [] and worker.is_idle()

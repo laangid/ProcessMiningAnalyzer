@@ -38,6 +38,7 @@ from .filter_bar import FilterBar
 from .filter_dialog import FilterDialog
 from .import_view import ImportView
 from .log_profile_store import LogProfileStore
+from .map_controller import MapController
 from .placeholder import PlaceholderPage
 from .session import CLOSING_MSG, SessionController
 from .stats_controller import StatsController
@@ -68,6 +69,7 @@ class MainWindow(QMainWindow):
         self.profile_store = LogProfileStore(self.controller.session, self)   # info log untuk editor filter
         # dihitung di background begitu log baru dimuat, supaya biasanya sudah siap saat dialog Filter… dibuka
         self.controller.log_loaded.connect(self.profile_store.request)
+        self.map_ctl = MapController(self.controller, self)   # tab Map (bukan busy)
         self.filter_dialog: FilterDialog | None = None
 
         # ---- tab bar + bar filter + halaman
@@ -85,6 +87,7 @@ class MainWindow(QMainWindow):
             self.pages[name] = page
             self.stack.addWidget(page)
         self.tabs.currentChanged.connect(self.stack.setCurrentIndex)
+        self.tabs.currentChanged.connect(lambda i: self.map_ctl.set_visible(TABS[i] == "Map"))
 
         central = QWidget()
         lay = QVBoxLayout(central)
