@@ -302,6 +302,36 @@ default: `<log>_<algoritma>.png/.svg/.pnml` dan `<log>_<algoritma>_run.json`.
 - Bila render gagal, PNG/SVG nonaktif dengan keterangan tertulis di halaman Discovery. PNML dan
   ringkasan run (JSON) tetap bisa diekspor.
 
+## 3e. Evaluation: soundness dan empat metrik kualitas model (Tahap 2)
+
+Tab **Evaluation** menilai model aktif (hasil **Jalankan Alpha Miner** / **Jalankan Inductive Miner**) terhadap log aktif. Tekan **Evaluasi model**; hasil muncul satu per satu.
+
+| Dimensi | Fungsi PM4Py (parameter default) | Yang ditampilkan |
+|---|---|---|
+| Soundness | `pm4py.check_soundness(net, im, fm)` | **Sound** / **Not Sound** + pesan diagnostik |
+| Fitness | `pm4py.fitness_token_based_replay(log, net, im, fm)` | `log_fitness`; detail `average_trace_fitness` dan `percentage_of_fitting_traces` |
+| Precision | `pm4py.precision_token_based_replay(log, net, im, fm)` | nilai 4 desimal |
+| Generalization | `pm4py.generalization_tbr(log, net, im, fm)` | nilai 4 desimal |
+| Simplicity | `pm4py.simplicity_petri_net(net, im, fm)` | nilai 4 desimal |
+
+**Urutan.** Tabel selalu memakai urutan di atas. Perhitungannya berurutan: Simplicity → Fitness → Generalization → Precision → Soundness. Soundness paling akhir karena ia selesai seketika (net tidak sound) atau tidak selesai sama sekali (net Inductive Miner pada Sepsis), sehingga tidak menahan metrik lain.
+
+**Batas waktu.** Berlaku per fungsi: default 120 detik, bisa diatur 10–3.600 detik, atau **Tanpa batas**. Perhitungan berjalan di proses Python terpisah; fungsi yang melewati batas dihentikan dan fungsi sisanya tetap dihitung.
+
+**Hentikan evaluasi.** Nilai yang sudah selesai tetap tampil (ditandai "hasil sebagian"); sisanya N/A "dihentikan pengguna". Menutup aplikasi saat evaluasi akan meminta konfirmasi, menghentikan perhitungan, lalu menutup.
+
+**Arti N/A.** Metrik tidak punya nilai, bukan bernilai 0. Penyebabnya tertulis di kolom Keterangan: melebihi batas waktu, dihentikan pengguna, error dari PM4Py, hasil NaN, atau proses perhitungan berhenti.
+
+- Soundness net Inductive Miner pada Sepsis tidak selesai bahkan dalam 1 jam. N/A adalah hasil yang wajar di sini; Sound / Not Sound-nya tidak diketahui.
+- BPIC17 + Alpha Miner: precision butuh sekitar 113 detik, sangat dekat dengan batas 120 detik. Naikkan batas bila perlu.
+- Lama perhitungan bergantung pada mesin (mis. laptop dengan baterai bisa beberapa kali lebih lambat).
+
+**Diagnostik soundness.** Pesan asli PM4Py ditampilkan berurutan beserta terjemahannya. PM4Py berhenti pada pemeriksaan pertama yang gagal. Baris "Info struktur (dari aplikasi, bukan PM4Py)" menghitung transition tanpa arc masuk atau keluar.
+
+**Kapan hasil dihapus.** Saat discovery baru dijalankan atau log aktif berubah (Apply filter, log baru).
+
+**Di ringkasan run (JSON).** Field `evaluation` berisi `null` bila belum dievaluasi. Bila sudah: `started_at`, `finished_at`, `total_wall_seconds`, `settings` (batas waktu, urutan eksekusi), `complete` (`false` bila dihentikan), `stopped_by_user`, dan `metrics` per dimensi (`status` `ok`/`na`, `value`, `seconds`, `error`, `error_kind`, `diagnostics`, `warnings`, `details`).
+
 ## 4. Struktur folder
 
 ```

@@ -390,3 +390,44 @@ Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
 - BPIC17 diverifikasi dalam satu proses (parse sekali) tanpa file cache.
 
 **Langkah berikutnya:** C-2: tab Evaluation, `busy_kind="evaluation"` + Hentikan, pengosongan, penutupan app, `measure_gui.py --evaluate`, README, checklist GUI.
+
+## Sesi C-2 — 2026-12-03
+**Scope:** brief C-2: evaluasi di GUI (tab Evaluation, Hentikan, pengosongan, penutupan, ekspor), urutan eksekusi baru (soundness terakhir).
+
+**Perubahan:**
+- `CLAUDE.md` versi pemilik repo; `analyzer/evaluation.py`: urutan Simplicity → Fitness → Generalization → Precision → Soundness; kamus `SOUNDNESS_TRANSLATIONS` + `translate_soundness`.
+- `gui/evaluation_controller.py` (baru): job `busy_kind="evaluation"`, progres lewat sinyal, token (revision, `model_serial`). `gui/session.py`: `model_serial`, `start_job`, `controller.evaluation`.
+- `gui/evaluation_view.py` (baru, kolom kiri 580 px). `gui/discovery_view.py`: baris status evaluasi; `zoom_toolbar` dan `show_model` dipakai bersama.
+- `gui/main_window.py`: tutup saat evaluasi (konfirmasi → hentikan → jalur D35); ringkasan run memuat `evaluation`.
+- `scripts/measure_gui.py --evaluate [--timeout S] [--stop-at METRIK]`. README §3e.
+- Di luar daftar kamus brief: 4 pesan woflan tambahan ("There is no sink/source place.", "There is more than one source/sink place.").
+
+**Hasil test:** `python -m pytest -q` → **576 passed**, 0 failed (555 lama + 21 baru).
+
+**Hasil di data asli** (Sepsis 1.050 case, `measure_gui.py`, offscreen 1366×768, **laptop dengan baterai 15%**):
+| Alg. | Total | Nilai ke-4 tampil | Precision | Jeda event loop maks | Hentikan → UI siap |
+|---|---|---|---|---|---|
+| Alpha | 18,3 s | 17,7 s | 3,9 s | 22 ms | 0,16 s (saat precision) |
+| IM, batas 120 s | 195,2 s | **75,0 s** | 58,9 s | 22 ms | 0,08 s (saat soundness) |
+- Nilai metrik sama dengan C-1. Soundness IM N/A "melebihi batas waktu 120 detik"; empat nilai lain sudah tampil sebelumnya.
+- Target "empat nilai ±25 s" **tidak tercapai di pengukuran ini**: mesin lebih lambat 3–4× dibanding C-1 (render 1,6 s vs 0,44 s). A/B: precision IM 53,4–53,8 s sendirian vs 53,6–54,3 s setelah fitness+generalization, jadi urutan bukan penyebab. Headless sebelumnya di hari yang sama: nilai ke-4 36,8 s. Ukur ulang dengan charger.
+- Tab muat tanpa scroll di 1366×708 dan 1920×1020 (Alpha dengan dua pesan diagnostik; IM dengan N/A).
+- Tutup aplikasi di event loop asli saat soundness IM: keluar 0,11 s, tanpa traceback, tanpa proses anak.
+
+**Checklist uji manual GUI** (Command Prompt, folder repo, `venv\Scripts\activate`, `python main.py`; laptop tersambung charger):
+- Lakukan: buka `data\synthetic_edge_cases.xes` → **Gunakan mapping** → **Discovery** → **Jalankan Alpha Miner** → tab **Evaluation** → **Evaluasi model**. Cek: Soundness Not Sound, Fitness 0,6666, Precision 0,5250, Generalization 0,4960, Simplicity 0,8750; "Evaluasi selesai: 5 dari 5 berhasil".
+- Lakukan: **Jalankan Inductive Miner** → **Evaluasi model**. Cek: Sound, 1,0000, 0,7925, 0,4823, 0,6800; Discovery menampilkan "Evaluasi: selesai 5/5 → tab Evaluation" dan link-nya membuka tab.
+- Lakukan: Sepsis (`data\sepsis_cases.xes.gz`) → Alpha → **Evaluasi model**. Cek: Not Sound, 0,2659, 0,4426, 0,9132, 0,4783; diagnostik berisi "Input is ok." dan "Petri Net is a not a worflow net." beserta terjemahan, "PM4Py berhenti pada pemeriksaan pertama yang gagal", "Info struktur (dari aplikasi, bukan PM4Py): … masuk: 6 · … keluar: 2", catatan DeprecatedWarning.
+- Lakukan: Sepsis IM → **Evaluasi model**. Cek: Fitness 1,0000, Precision 0,2576, Generalization 0,9025, Simplicity 0,6224 muncul lebih dulu (catat detiknya; target ±25 s); Soundness "menghitung… n detik" lalu N/A "melebihi batas waktu 120 detik".
+- Lakukan: Sepsis IM → **Evaluasi model** → saat Soundness "menghitung…", tekan **Hentikan evaluasi**. Cek: Soundness "N/A — dihentikan pengguna", empat lainnya tetap bernilai, "Evaluasi dihentikan (hasil sebagian): 4 berhasil, 1 N/A".
+- Lakukan: batas **10 detik**, Sepsis IM → **Evaluasi model**. Cek: Precision dan Soundness N/A "melebihi batas waktu 10 detik" (precision selalu lewat 10 s pada pengukuran sejauh ini: 15–59 s).
+- Lakukan: setelah ada hasil, **Filter…** → tambah filter → **Apply**. Cek: tabel kembali "-" dan muncul "Hasil evaluasi dihapus karena model/log aktif berubah. Jalankan ulang evaluasi.". Ulangi dengan discovery baru.
+- Lakukan: selama evaluasi IM, periksa menu **File** dan tab lain. Cek: Buka file XES, Gunakan mapping, Filter…, Simpan/Muat, semua Ekspor, tombol discovery, **Evaluasi model** nonaktif; tab Statistics/Cases bisa dibuka; status bar "Evaluasi model… Berjalan mm:ss".
+- Lakukan: saat evaluasi IM, klik **X** → **No**; lalu **X** → **Yes**. Cek: No → evaluasi lanjut; Yes → tertutup segera, Command Prompt tanpa traceback; `tasklist /fi "imagename eq python.exe"` tanpa sisa.
+- Lakukan: setelah evaluasi, **Ringkasan run (JSON)…** ke `%TEMP%`. Cek: `evaluation` berisi `complete` dan `metrics` (5 kunci). Hapus file.
+- Lakukan: ulang verifikasi CLI C-1: `python -m pytest -v`; `git log 1286352..HEAD --format=%B | findstr /i "Co-Authored Claude-Session Generated"` (cek: tidak ada trailer atribusi; baris yang hanya menyebut CLAUDE.md bukan atribusi); `python scripts\inspect_log.py data\sepsis_cases.xes.gz --discover alpha --discover inductive --evaluate`.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Waktu precision IM Sepsis sangat bergantung mesin (15,8 s di C-1; 29–59 s di sesi ini).
+
+**Langkah berikutnya:** Process Map (D); README penuh, interpretasi, versi 2.0.0 (E).
