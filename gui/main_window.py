@@ -32,6 +32,7 @@ from analyzer.xes_export import default_xes_filename, export_xes
 from . import worker
 from .cases_view import CasesView
 from .discovery_view import DiscoveryView
+from .evaluation_controller import BUSY_KIND
 from .evaluation_view import EvaluationView
 from .filter_bar import FilterBar
 from .filter_dialog import FilterDialog
@@ -49,6 +50,8 @@ TABS = ["Import", "Map", "Statistics", "Cases", "Discovery", "Evaluation"]
 MODEL_FILE_FILTERS = {"png": "PNG (*.png)", "svg": "SVG (*.svg)", "pnml": "PNML (*.pnml)",
                       "json": "Ringkasan run JSON (*.json)"}
 MODEL_MENU_ORDER = ("png", "svg", "pnml", "json")
+CLOSE_EVAL_QUESTION = "Evaluasi sedang berjalan dan akan dihentikan. Tutup aplikasi?"
+CLOSING_EVAL_MSG = "Menghentikan evaluasi lalu menutup…"
 
 
 class MainWindow(QMainWindow):
@@ -59,6 +62,7 @@ class MainWindow(QMainWindow):
         self.controller = SessionController(self)
         self._export_dir = ""
         self._closing = False        # menunggu job selesai sebelum menutup (lihat closeEvent)
+        self._closing_msg = CLOSING_MSG
         self.stats = StatsController(self.controller, self)
         self.value_store = ValueCatalogStore(self.controller.session, self)   # nilai untuk dialog Filter…
         self.profile_store = LogProfileStore(self.controller.session, self)   # info log untuk editor filter
@@ -103,7 +107,7 @@ class MainWindow(QMainWindow):
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
         self.controller.busy_changed.connect(self._on_busy)
-        self.controller.progress.connect(lambda m: self.statusBar().showMessage(CLOSING_MSG if self._closing else m))
+        self.controller.progress.connect(lambda m: self.statusBar().showMessage(self._closing_msg if self._closing else m))
         self.controller.filters_failed.connect(self._on_filters_failed)
 
         self._build_menu()
@@ -450,6 +454,7 @@ class MainWindow(QMainWindow):
                                     + ").\n\nPNML dan ringkasan run (JSON) tetap bisa diekspor.")
             return
         rec = m.record
+        evaluation = c.evaluation.result          # hanya milik model aktif (None -> null di JSON)
         path, _ = QFileDialog.getSaveFileName(
             self, title, os.path.join(self._start_dir(), default_model_filename(rec.source_name, rec.algorithm, fmt)),
             MODEL_FILE_FILTERS[fmt])
@@ -462,7 +467,7 @@ class MainWindow(QMainWindow):
 
         def job(_progress):
             try:
-                return True, export_model(m, fmt, path)
+                return True, export_model(m, fmt, path, evaluation=evaluation)
             except (OSError, ModelExportError, RenderError) as exc:
                 return False, f"{exc}\n\nPastikan folder bisa ditulisi dan file tidak sedang dibuka aplikasi lain."
 
@@ -486,7 +491,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         """Tutup saat idle -> langsung. Saat proses berat berjalan -> konfirmasi, lalu jendela tetap
         terlihat (UI nonaktif, status menunggu) dan tertutup sendiri setelah semua job selesai.
-        Klik tutup berikutnya selama menunggu diabaikan (tanpa dialog kedua)."""
+        Klik tutup berikutnya selama menunggu diabaikan (tanpa dialog kedua).
+        Saat evaluasi: konfirmasi khusus -> proses anak dihentikan -> jalur yang sama (cepat)."""
         if self._closing:
             if worker.is_idle():
                 event.accept()
@@ -497,7 +503,16 @@ class MainWindow(QMainWindow):
         if not c.busy and worker.is_idle():
             event.accept()
             return
-        if c.busy:
+        if c.busy and c.busy_kind == BUSY_KIND:
+            ans = QMessageBox.question(self, "Tutup aplikasi", CLOSE_EVAL_QUESTION,
+                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                event.ignore()
+                return
+            # evaluasi bisa saja selesai selama dialog terbuka: stop() lalu tidak berbuat apa-apa
+            if c.evaluation.stop():
+                self._closing_msg = CLOSING_EVAL_MSG
+        elif c.busy:
             what = (c.busy_msg or "Proses").rstrip(". …")
             ans = QMessageBox.question(
                 self, "Tutup aplikasi",
@@ -517,7 +532,7 @@ class MainWindow(QMainWindow):
             self.filter_dialog.reject()
         self.centralWidget().setEnabled(False)
         self.menuBar().setEnabled(False)
-        self.statusBar().showMessage(CLOSING_MSG)
+        self.statusBar().showMessage(self._closing_msg)
         worker.tracker.idle.connect(self._on_worker_idle)
         if worker.is_idle():
             self._on_worker_idle()
@@ -543,7 +558,7 @@ class MainWindow(QMainWindow):
     # ================================================================ indikator sibuk
     def _on_busy(self, busy: bool, msg: str):
         if self._closing:
-            msg = CLOSING_MSG
+            msg = self._closing_msg
         self._busy_msg = msg
         self.statusBar().showMessage(msg)
         self.progress.setVisible(busy)
