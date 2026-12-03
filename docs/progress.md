@@ -431,3 +431,57 @@ Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
 - Waktu precision IM Sepsis sangat bergantung mesin (15,8 s di C-1; 29–59 s di sesi ini).
 
 **Langkah berikutnya:** Process Map (D); README penuh, interpretasi, versi 2.0.0 (E).
+
+## Sesi D-1 — 2026-12-03
+**Scope:** brief D-1: logika Process Map tanpa GUI (angka DFG PM4Py, slider Aktivitas & Path, DOT sendiri, `fmt_duration_auto`, `inspect_log.py --map`). GUI → D-2.
+
+**Perubahan:**
+- `CLAUDE.md` versi pemilik repo (§6 Process Map, bug `filter_df_keeping_spno_activities`).
+- `analyzer/process_map.py` (baru): `activity_ranking`, `activities_k`, `compute_map` → `MapData` (cache per (revision, k)), `apply_paths` → `MapView`, `metric_value`, `render_map_dot`, `default_map_filename`. Persen = pecahan 0..1.
+- `analyzer/formatting.py`: `fmt_duration_auto`. `scripts/inspect_log.py`: `--map [--map-metric] [--map-activities] [--map-paths]`; `--render` kini juga berlaku untuk `--map` (SVG + DOT).
+- `tests/test_process_map.py` (baru), `tests/test_formatting.py`. Log sintetis tidak diubah.
+- Di luar / beda dari rencana: (1) escape DOT: Graphviz memperlakukan backslash berbeda, jadi label ×2 dan tooltip ×4, `&` → `&amp;` (diuji sampai SVG); (2) label edge diberi 3 spasi karena garis tebal self-loop menutupi angka pertama ("1,0 hari" terbaca ",0 hari"); (3) `MapView` tidak menyimpan jumlah path peta penuh (usulan awal `paths_total_full`): pemanggil memakai `MapData` k = semua; (4) tidak ada penanganan khusus aktivitas bertipe campuran (normalisasi menjadikannya teks).
+
+**Hasil test:** `python -m pytest -q` → **712 passed**, 0 failed (576 lama + 136 baru).
+
+**Pengukuran langkah 2** (skrip scratch di luar repo):
+| | Sepsis | BPIC17 |
+|---|---|---|
+| Semua panggilan PM4Py, peta 100% | 0,05 s | 6,4 s (dfg 1,86; performance 1,88; edge case 1,92) |
+| Per k pada aktivitas 0/25/50/75/100% | ≤ 0,10 s | 1,4 / 5,1 / 6,0 / 6,5 / 6,5 s |
+| Render `dot` peta 100/100, TB · LR | 0,5 s · 2528×1184 pt / 1775×2500 pt | 0,8 s · 3053×1938 pt / 4040×2902 pt |
+| Slider Path 0/25/50/100% (edge) | 8/31/60/115 | 6/45/91/178 |
+
+Case tak terwakili (punya event di aktivitas yang dibuang) bila memakai `filter_dfg_on_activities_percentage`, dibanding case tanpa aktivitas tampil pada slider hibrida:
+| Aktivitas | 0% | 25% | 50% | 75% | 100% |
+|---|---|---|---|---|---|
+| Sepsis: PM4Py / hibrida | 1.050 / 38 | 1.050 / 0 | 785 / 0 | 55 / 0 | 0 / 0 |
+| BPIC17: PM4Py / hibrida | 31.509 / 9.639 | 31.509 / 0 | 31.467 / 0 | 5.617 / 0 | 0 / 0 |
+
+- Layout final: **TB** (lebih terbaca saat Fit di viewer landscape).
+- Timestamp kembar (1.006 case Sepsis): `discover_dfg` dan `keep_once_per_case=True` identik dengan pasangan menurut urutan log aktif.
+- `discover_performance_dfg` menambah `start_timestamp`; `filter_df_keeping_spno_activities` terkonfirmasi tidak memfilter.
+
+**Hasil di data asli** (kode final; angka sama dengan pengukuran scratch):
+- Sepsis 100/100: 16 aktivitas, 115 edge, start 6 / end 14, 135 path (termasuk edge start/end). 3 edge teratas absolut: Leucocytes → CRP 1.778; CRP → Leucocytes 1.445; ER Registration → ER Triage 971.
+- BPIC17 100/100 (fungsi `run_map` yang sama, atas cache hasil parse; file tidak di-parse ulang lewat CLI): 26 aktivitas, 178 edge, 191 path, start 1 / end 12; hitung 4,6 s, render 0,9 s. Aktivitas 50%: 14 aktivitas, 58 edge. Aktivitas 0%: 9.639 case tanpa aktivitas tampil. Path 25%: 45 edge, 50 path. Log aktif tidak berubah. Cache dihapus.
+
+**Checklist uji CLI** (Command Prompt, folder repo, `venv\Scripts\activate`):
+- Lakukan: `python -m pytest -v`. Cek: 712 passed.
+- Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map`. Cek: "16 dari 16 tampil"; "115 tampil dari 115"; "135 dari 135 path (termasuk edge start/end)"; case tanpa aktivitas tampil 0; Start 6 aktivitas (ER Registration 995 teratas), End 14 aktivitas; 3 edge teratas seperti di atas.
+- Lakukan: tambah `--map-activities 50`. Cek: "9 dari 16 tampil"; 71 edge; 85 path; start 6 / end 8; Leucocytes → CRP 1.785 (naik dari 1.778 karena path digabung).
+- Lakukan: `... --map --map-activities 0`. Cek: 1 aktivitas (Leucocytes), 1 edge (self-loop 2.371), 3 path, case tanpa aktivitas tampil 38.
+- Lakukan: `... --map --map-paths 20`. Cek: "11 dari 16 tampil"; 25 edge; "28 dari 135 path"; start 1 / end 2.
+- Lakukan: `... --map --map-paths 25`. Cek: 11 aktivitas; 31 edge; 35 path.
+- Lakukan: `... --map --map-metric median`. Cek: teratas Release E → Return ER 112,7 hari; Release C → Return ER 69,7 hari; Release A → Return ER 47,3 hari.
+- Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map --map-metric median --render %TEMP%\pm_map` lalu `start "" "%TEMP%\pm_map\sepsis_cases_map_median_a100_p100.svg"` (buka di browser). Cek: peta atas ke bawah, Start/End dan edge-nya putus-putus tanpa durasi, label durasi gaya Indonesia, catatan "log satu timestamp per event → durasi aktivitas tidak tersedia" di bawah, tooltip node/edge muncul saat disorot. Hapus folder `%TEMP%\pm_map`.
+- Lakukan: `python scripts\inspect_log.py data\synthetic_edge_cases.xes --map`. Cek: 7 aktivitas, 13 edge, 18 path, start A_Create Application 11, end 4 aktivitas, edge teratas W_Assess potential fraud → W_Assess potential fraud 12.
+- Lakukan: `... data\synthetic_edge_cases.xes --map --map-activities 0`. Cek: 1 aktivitas, case tanpa aktivitas tampil 7, 3 path.
+- Lakukan: `git log 0c9cc90..HEAD --format=%B | findstr /i "Co-Authored Claude-Session Generated"`. Cek: tidak ada keluaran.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Bahan D-2: BPIC17 butuh ±4–6,5 s per k (harus di background + cache per (revision, k)); "r path di peta penuh" butuh `MapData` k = semua (satu hitungan lagi bila belum di-cache); `activity_ranking` cukup sekali per revision.
+- Bahan D-2: panggilan `dot` pertama bisa lambat (4,6 s teramati sekali, berikutnya 0,5 s).
+- Bahan D-2: tooltip membuat SVG memakai `<a>`; render QtSvg offscreen sudah dicek (bentuk tetap tergambar), tooltip di `GraphViewer` belum dicek. Pada peta penuh teks kecil saat Fit, zoom tetap perlu.
+
+**Langkah berikutnya:** D-2 (tab Map, slider, ekspor, README); lalu E.
