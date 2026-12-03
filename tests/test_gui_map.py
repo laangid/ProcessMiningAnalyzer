@@ -396,3 +396,69 @@ def test_view_fits_without_scroll(app, win, size):
     view_ready(app, win)
     assert win.height() <= size[1]
     assert not v.scroll.verticalScrollBar().isVisible() and v.scroll.verticalScrollBar().maximum() == 0
+
+
+# ==================================================================== ekspor
+def export_enabled(w):
+    states = {a.isEnabled() for a in w.map_actions.values()} | \
+             {b.isEnabled() for b in w.map_view.export_buttons.values()}
+    assert len(states) == 1                              # menu dan tombol selalu sama
+    return states.pop()
+
+
+@pytest.fixture
+def saving(win, monkeypatch, tmp_path):
+    import gui.main_window as mw
+    asked, boxes = [], []
+
+    def save_name(_parent, _title, start, _filter):
+        asked.append(os.path.basename(start))
+        return str(tmp_path / os.path.basename(start)), ""
+    monkeypatch.setattr(mw.QFileDialog, "getSaveFileName", save_name)
+    for name in ("information", "warning"):
+        monkeypatch.setattr(mw.QMessageBox, name, lambda *a, _n=name, **k: boxes.append((_n, a[2])))
+    return asked, boxes
+
+
+def test_export_svg_and_png(app, win, saving, tmp_path):
+    asked, boxes = saving
+    assert not export_enabled(win) or win.map_ctl.state.kind == "ready"
+    v = view_ready(app, win)
+    assert export_enabled(win)
+    shown = win.map_ctl.state.shown
+    for fmt in ("svg", "png"):
+        v.export_buttons[fmt].click()
+        assert win.controller.busy and win.controller.busy_kind == "export" and not export_enabled(win)
+        assert wait_for(app, lambda: not win.controller.busy)
+        assert export_enabled(win)
+    assert asked == ["synthetic_edge_cases_map_frequency_a100_p30.svg",
+                     "synthetic_edge_cases_map_frequency_a100_p30.png"]
+    assert (tmp_path / asked[0]).read_bytes() == shown.svg
+    assert (tmp_path / asked[1]).read_bytes() == pm.render_dot(shown.dot, "png", dpi=150)
+    assert sorted(os.listdir(tmp_path)) == sorted(asked)             # tanpa file sementara
+    assert [n for n, _ in boxes] == ["information", "information"]
+
+
+def test_export_disabled_without_matching_map(app, win, saving):
+    asked, boxes = saving
+    v = view_ready(app, win)
+    v.slider_paths.setValue(100)                                      # sedang merender
+    assert not export_enabled(win)
+    win.export_map("svg")
+    assert asked == [] and "Belum ada peta" in boxes[-1][1]
+    view_ready(app, win)
+    assert export_enabled(win)
+    assert win.controller.apply_filters([AttributeFilter(mode="mandatory", column=ACT_COL, values=("tidak ada",))])
+    assert wait_for(app, lambda: not win.controller.busy and win.map_ctl.state.kind == "empty")
+    assert not export_enabled(win)
+
+
+def test_export_failure_reports_message(app, win, saving, monkeypatch, tmp_path):
+    asked, boxes = saving
+    view_ready(app, win)
+    import gui.main_window as mw
+    monkeypatch.setattr(mw.QFileDialog, "getSaveFileName",
+                        lambda *a: (str(tmp_path / "tidak_ada" / "x.svg"), ""))
+    win.export_map("svg")
+    assert wait_for(app, lambda: not win.controller.busy and bool(boxes))
+    assert boxes[-1][0] == "warning" and not os.listdir(tmp_path)

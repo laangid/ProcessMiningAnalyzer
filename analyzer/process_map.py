@@ -32,6 +32,8 @@ from .discovery import EmptyLogError, pm4py_input
 from .filters import AttributeFilter
 from .formatting import fmt_duration_auto, fmt_int
 from .loader import ACT_COL, CASE_COL
+from .model_export import atomic_bytes
+from .petri_render import PNG_DPI, render_dot
 
 PERF_KEYS = ("mean", "median", "max", "min", "sum")   # detik; "stdev" PM4Py tidak dipakai
 EMPTY_MAP_MESSAGE = "Log aktif tidak berisi case, jadi Process Map tidak dibuat."
@@ -119,6 +121,18 @@ def default_map_filename(log_filename: str | None, metric: str, activities_pct: 
         if stem.lower().endswith(suffix):
             stem = stem[: -len(suffix)]
     return f"{stem}_map_{metric}_a{activities_pct * 100:g}_p{paths_pct * 100:g}.{ext}"
+
+
+def write_map_image(dot: str, svg: bytes, fmt: str, path: str) -> int:
+    """Ekspor peta yang sedang tampil: SVG = byte tampilan, PNG = render 150 dpi dari DOT yang sama.
+
+    Return ukuran byte. RenderError / OSError diteruskan ke pemanggil.
+    """
+    if fmt not in ("png", "svg"):
+        raise ValueError(f"Format tidak didukung: {fmt!r}")
+    data = svg if fmt == "svg" else render_dot(dot, "png", dpi=PNG_DPI)
+    atomic_bytes(path, data)
+    return len(data)
 
 
 def _check_pct(pct: float) -> None:

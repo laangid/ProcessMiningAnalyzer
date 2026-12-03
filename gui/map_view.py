@@ -9,10 +9,10 @@ Semua hitungan/render ada di MapController; view hanya meneruskan setelan dan me
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (QComboBox, QFrame, QGroupBox, QHBoxLayout, QLabel, QScrollArea, QSlider, QSpinBox,
-                               QSplitter, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QFrame, QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSlider,
+                               QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
 from analyzer.formatting import fmt_int, fmt_seconds
 from analyzer.process_map import METRICS
@@ -79,6 +79,8 @@ def _note(text: str) -> QLabel:
 
 
 class MapView(QWidget):
+    export_requested = Signal(str)     # "png" / "svg"
+
     def __init__(self, map_ctl: MapController, parent=None):
         super().__init__(parent)
         self.ctl = map_ctl
@@ -120,8 +122,15 @@ class MapView(QWidget):
         ll.addWidget(self.lbl_summary)
         ll.addWidget(_note(DFG_NOTE))
         ll.addWidget(_note(SLIDER_NOTE))
-        self.left_layout = ll
         ll.addStretch(1)
+        buttons = QHBoxLayout()
+        self.export_buttons = {}
+        for fmt in ("png", "svg"):
+            b = QPushButton(f"Ekspor {fmt.upper()}…")
+            b.clicked.connect(lambda _c=False, f=fmt: self.export_requested.emit(f))
+            buttons.addWidget(b)
+            self.export_buttons[fmt] = b
+        ll.addLayout(buttons)
 
         self.scroll = QScrollArea()
         self.scroll.setWidget(left)
@@ -163,6 +172,7 @@ class MapView(QWidget):
         self.combo_metric.currentIndexChanged.connect(
             lambda _i: map_ctl.set_metric(self.combo_metric.currentData()))
         map_ctl.state_changed.connect(self.refresh)
+        map_ctl.controller.busy_changed.connect(lambda *_: self.update_enabled())
         self.refresh()
 
     # ---------------------------------------------------------------- slider
@@ -223,3 +233,9 @@ class MapView(QWidget):
         self.lbl_status.setText(state.text if state.kind in ("computing", "rendering") else "")
         self.lbl_status.setVisible(bool(self.lbl_status.text()))
         self.lbl_summary.setText(self.summary_text())
+        self.update_enabled()
+
+    def update_enabled(self) -> None:
+        can = self.ctl.exportable is not None
+        for b in self.export_buttons.values():
+            b.setEnabled(can)

@@ -52,7 +52,8 @@ def _cleanup(tmp: str) -> None:
         pass
 
 
-def _atomic_bytes(path: str, data: bytes) -> None:
+def atomic_bytes(path: str, data: bytes) -> None:
+    """Tulis lewat file .part lalu ganti nama; gagal -> tidak ada file sementara tertinggal."""
     tmp = path + ".part"
     try:
         with open(tmp, "wb") as fh:
@@ -73,7 +74,7 @@ def write_svg(result, path: str) -> int:
     """Tulis SVG tampilan. Return ukuran byte."""
     if not result.svg:
         raise _image_unavailable(result)
-    _atomic_bytes(path, result.svg)
+    atomic_bytes(path, result.svg)
     return len(result.svg)
 
 
@@ -89,7 +90,7 @@ def png_bytes(result, dpi: int = PNG_DPI) -> bytes:
 def write_png(result, path: str, dpi: int = PNG_DPI) -> int:
     """Render PNG dari DOT model (150 dpi) lalu tulis. Return ukuran byte."""
     data = png_bytes(result, dpi)
-    _atomic_bytes(path, data)
+    atomic_bytes(path, data)
     return len(data)
 
 
@@ -166,7 +167,7 @@ def export_model(result, fmt: str, path: str, evaluation=None) -> int:
 
 def write_run_summary(result, path: str, environment: dict | None = None, evaluation=None) -> int:
     data = (run_summary_json(result, environment, evaluation) + "\n").encode("utf-8")
-    _atomic_bytes(path, data)
+    atomic_bytes(path, data)
     return len(data)
 
 

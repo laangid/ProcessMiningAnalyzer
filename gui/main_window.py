@@ -26,6 +26,7 @@ from analyzer.filters import FilterError, load_stack, stack_to_json
 from analyzer.formatting import fmt_bytes, fmt_int, fmt_seconds
 from analyzer.model_export import MODEL_FORMATS, ModelExportError, default_model_filename, export_model
 from analyzer.petri_render import RenderError
+from analyzer.process_map import default_map_filename, write_map_image
 from analyzer.stats import compute_log_stats
 from analyzer.xes_export import default_xes_filename, export_xes
 
@@ -136,6 +137,7 @@ class MainWindow(QMainWindow):
             return self.evaluation_view
         if name == "Map":
             self.map_view = MapView(self.map_ctl)
+            self.map_view.export_requested.connect(self.export_map)
             return self.map_view
         raise ValueError(f"Tab tidak dikenal: {name}")
 
@@ -167,6 +169,14 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _checked=False, f=fmt: self.export_model(f))
             mm.addAction(a)
             self.model_actions[fmt] = a
+        pm_menu = em.addMenu("Process Map")
+        self.map_actions = {}
+        for fmt in ("png", "svg"):
+            a = QAction(f"{fmt.upper()}...", self)
+            a.triggered.connect(lambda _checked=False, f=fmt: self.export_map(f))
+            pm_menu.addAction(a)
+            self.map_actions[fmt] = a
+        self.map_ctl.state_changed.connect(self._update_export_actions)
         self.controller.model_changed.connect(self._update_export_actions)
         fm = m.addMenu("Filter stack")
         self.save_stack_action = QAction("Simpan...", self)
@@ -215,6 +225,8 @@ class MainWindow(QMainWindow):
         for a in self.export_actions:
             a.setEnabled(ok)
         self.open_action.setEnabled(not busy)
+        for a in self.map_actions.values():
+            a.setEnabled(self.map_ctl.exportable is not None)
         self.save_stack_action.setEnabled(ok and bool(self.controller.session.filters))
         self.load_stack_action.setEnabled(ok and not self._dialog_open())
         m = self.controller.model
@@ -491,6 +503,48 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Ekspor model gagal", msg)
 
         c.run_job(f"Ekspor model ({label}) ke {path} ...", job, done, error)
+
+    # ================================================================ ekspor Process Map
+    def export_map(self, fmt: str):
+        """Ekspor peta yang sedang tampil (PNG 150 dpi / SVG) di background."""
+        c = self.controller
+        title = f"Ekspor Process Map ({fmt.upper()})"
+        shown = self.map_ctl.exportable
+        if shown is None:
+            QMessageBox.information(self, title, "Masih ada proses yang berjalan. Tunggu sampai selesai." if c.busy
+                                    else "Belum ada peta untuk diekspor. Buka tab Map dan tunggu peta tampil.")
+            return
+        name = default_map_filename(c.session.raw.filename, shown.metric, self.map_ctl.activities_pct / 100,
+                                    shown.paths_pct / 100, fmt)
+        path, _ = QFileDialog.getSaveFileName(self, title, os.path.join(self._start_dir(), name),
+                                              MODEL_FILE_FILTERS[fmt])
+        if not path:
+            return
+        if not path.lower().endswith("." + fmt):
+            path += "." + fmt
+        self._remember_dir(path)
+
+        def job(_progress):
+            try:
+                return True, write_map_image(shown.dot, shown.svg, fmt, path)
+            except (OSError, RenderError) as exc:
+                return False, f"{exc}\n\nPastikan folder bisa ditulisi dan file tidak sedang dibuka aplikasi lain."
+
+        def done(payload):
+            ok, value = payload
+            if not ok:
+                self.statusBar().showMessage("Ekspor Process Map gagal.")
+                QMessageBox.warning(self, "Ekspor Process Map gagal", value)
+                return
+            msg = f"{title} selesai: {fmt_bytes(value)}."
+            self.statusBar().showMessage(f"{msg} → {path}")
+            QMessageBox.information(self, title, f"{msg}\n\nFile: {path}")
+
+        def error(msg):
+            self.statusBar().showMessage("Ekspor Process Map gagal.")
+            QMessageBox.warning(self, "Ekspor Process Map gagal", msg)
+
+        c.run_job(f"{title} ke {path} ...", job, done, error)
 
     # ================================================================ penutupan aplikasi
     def closeEvent(self, event):

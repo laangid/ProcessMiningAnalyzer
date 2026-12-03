@@ -105,6 +105,13 @@ class MapController(QObject):
             return None
         return self._cache[n][0].n_paths
 
+    @property
+    def exportable(self) -> MapResult | None:
+        """Peta yang boleh diekspor: sudah siap (sesuai setelan) dan tidak ada proses berat."""
+        if self.state.kind != "ready" or self.controller.busy:
+            return None
+        return self.state.shown
+
     # ---------------------------------------------------------------- setelan
     def set_visible(self, visible: bool) -> None:
         if visible == self.visible:
