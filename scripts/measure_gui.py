@@ -17,11 +17,15 @@ Yang diukur per algoritma:
 - run kedua: klik "Hentikan evaluasi" saat metrik --stop-at berjalan (default: precision untuk
   Alpha, soundness untuk Inductive), ukur dari klik sampai UI siap lagi.
 
+--map (menggantikan pengukuran discovery): tab Map. Waktu sampai peta pertama tampil (setelah job
+statistik selesai), slider Aktivitas 100 -> 50 (dihitung saat dilepas) sampai peta baru tampil,
+slider Path dan ganti metrik sampai render selesai, masing-masing dengan jeda event loop.
+
 Pemakaian:
     python scripts/measure_gui.py <path.xes[.gz]> [--case KOL] [--activity KOL] [--timestamp KOL]
                                   [--resource KOL|none] [--filters FILE] [--alg alpha|inductive ...]
                                   [--cache FILE.pkl] [--size 1366x768]
-                                  [--evaluate [--timeout S] [--stop-at METRIK]]
+                                  [--evaluate [--timeout S] [--stop-at METRIK]] [--map]
 --alg     : boleh diulang; default alpha lalu inductive (urutan demo).
 --cache   : pickle (RawLog, NormalizedLog). Bila FILE ada -> dibaca (tanpa parse); bila belum ->
             parse lalu ditulis. Taruh di folder scratch DI LUAR repo dan hapus sendiri sesudahnya
@@ -173,6 +177,46 @@ def measure_evaluation(app, w, alg: str, args, probe) -> None:
     w.tabs.setCurrentIndex(w.stack.indexOf(w.discovery_view))
 
 
+def measure_map(app, w, probe) -> int:
+    from gui import worker
+
+    ctl, view = w.map_ctl, w.map_view
+    if not worker.is_idle():                     # statistik log tidak ikut terukur
+        wait_signal(worker.tracker.idle, worker.is_idle)
+
+    def step(label, action) -> bool:
+        probe.start()
+        t0 = time.perf_counter()
+        action()
+        wait_signal(ctl.state_changed, lambda: ctl.state.kind in ("ready", "error", "empty"))
+        app.processEvents()
+        view.viewer.viewport().repaint()
+        wall = time.perf_counter() - t0
+        probe.stop()
+        r = ctl.state.shown
+        print()
+        print(f"== {label} ==")
+        if r is None:
+            print("Tidak ada peta:", ctl.state.text.splitlines()[0])
+            return False
+        print(f"Peta          : {len(r.view.activities)} aktivitas, {len(r.view.edge_freq)} edge, "
+              f"{r.view.n_paths} path; Fit {view.viewer.scale_factor * 100:.1f}%")
+        print(f"Waktu         : aksi→tampil {wall:.2f} s; hitung (k={r.k}) {r.compute_s:.2f} s, render {r.render_s:.2f} s")
+        print(probe.summary())
+        return True
+
+    def drag_activities(pct):
+        view.slider_activities.setSliderDown(True)
+        view.slider_activities.setValue(pct)
+        view.slider_activities.setSliderDown(False)
+
+    ok = step("Peta pertama (buka tab Map)", lambda: w.tabs.setCurrentIndex(w.stack.indexOf(view)))
+    ok = ok and step("Slider Aktivitas 100 -> 50", lambda: drag_activities(50))
+    ok = ok and step("Slider Path -> 60", lambda: view.slider_paths.setValue(60))
+    ok = ok and step("Metrik -> Durasi median", lambda: view.combo_metric.setCurrentText("Durasi median"))
+    return 0 if ok else 1
+
+
 def load_log(args):
     if args.cache and os.path.exists(args.cache):
         t0 = time.perf_counter()
@@ -209,6 +253,7 @@ def main(argv=None) -> int:
     p.add_argument("--evaluate", action="store_true")
     p.add_argument("--timeout", type=int, default=120)
     p.add_argument("--stop-at", choices=list(DISPLAY_ORDER))
+    p.add_argument("--map", action="store_true")
     args = p.parse_args(argv)
     algs = args.alg or ["alpha", "inductive"]
     width, height = (int(x) for x in args.size.lower().split("x"))
@@ -240,6 +285,11 @@ def main(argv=None) -> int:
     st = c.session.filter_status()
     print(f"Log aktif     : {raw.filename}, {fmt_int(st.active_cases)} case, {fmt_int(st.active_events)} event, "
           f"{len(c.session.filters)} filter; jendela {width}×{height}")
+
+    if args.map:
+        code = measure_map(app, w, LoopProbe())
+        w.close()
+        return code
 
     v = w.discovery_view
     viewer = v.viewer
