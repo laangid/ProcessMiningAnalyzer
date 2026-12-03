@@ -348,3 +348,64 @@ def test_inspect_log_map(tmp_path, capsys):
 def test_inspect_log_map_bad_arguments(argv):
     with pytest.raises(SystemExit):
         inspect_log.main(["x.xes", *argv])
+
+
+# ==================================================================== urutan layout
+def _declared(dot: str) -> list:
+    return re.findall(r"^  (start|end|a\d+) \[", dot, re.M)
+
+
+def _edge_lines(dot: str) -> list:
+    return re.findall(r"^  (\w+) -> (\w+) \[", dot, re.M)
+
+
+def test_layout_order_is_dfs_along_frequent_edges():
+    # c paling sering (ranking: c, s, y, x, u, t) tetapi bukan awal alur; s bercabang ke y dan x
+    traces = {f"p{i}": ["s", "x", "w", "c", "c", "c"] for i in range(2)}
+    traces |= {f"q{i}": ["s", "y", "c", "c", "c"] for i in range(3)}
+    traces |= {"r": ["t", "u"]}
+    view = pm.apply_paths(full_map(log_from_traces(traces)), 1.0)
+    assert view.data.activities == ("c", "s", "y", "x", "w", "u", "t")
+    # cabang s -> y -> c habis dulu, lalu s -> x -> w, baru start berikutnya t -> u
+    assert pm.layout_order(view) == ("s", "y", "c", "x", "w", "t", "u")
+    dot = pm.render_map_dot(view)
+    assert _declared(dot) == ["start", "a1", "a2", "a0", "a3", "a4", "a6", "a5", "end"]
+    assert _edge_lines(dot) == [("start", "a1"), ("start", "a6"), ("a1", "a2"), ("a1", "a3"), ("a2", "a0"),
+                                ("a0", "a0"), ("a0", "end"), ("a3", "a4"), ("a4", "a0"), ("a6", "a5"),
+                                ("a5", "end")]
+    assert not any(word in dot for word in ("constraint", "weight", "rank="))
+
+
+def test_layout_order_ties_and_unreachable():
+    view = pm.apply_paths(full_map(log_from_traces({"c1": "ab", "c2": "ac"})), 1.0)
+    assert pm.layout_order(view) == ("a", "c", "b")      # seri -> urut ranking (c sebelum b)
+    view = pm.apply_paths(full_map(log_from_traces({"c1": "abcd"})), 1.0)
+    assert view.data.activities == ("d", "c", "b", "a")
+    cut = dataclasses.replace(view, edge_freq={("a", "b"): 1, ("c", "d"): 1})
+    assert pm.layout_order(cut) == ("a", "b", "d", "c")  # c, d tak terjangkau: di akhir, urut ranking
+
+
+def test_layout_order_long_chain_without_recursion():
+    names = [f"n{i:04d}" for i in range(3000)]
+    chain = {(a, b): 1 for a, b in zip(names, names[1:])}
+    view = pm.apply_paths(full_map(skip_log()), 1.0)
+    data = dataclasses.replace(view.data, activities=tuple(names))
+    view = dataclasses.replace(view, data=data, activities=tuple(names), edge_freq=chain, start={names[0]: 1})
+    assert pm.layout_order(view) == tuple(names)
+
+
+@pytest.mark.parametrize("metric", ["frequency", "median"])
+def test_layout_same_order_across_metrics_and_runs(metric):
+    first = pm.render_map_dot(pm.apply_paths(full_map(synthetic_log()), 0.7), metric)
+    second = pm.render_map_dot(pm.apply_paths(full_map(synthetic_log()), 0.7), metric)
+    assert first == second
+    assert _declared(first) == _declared(pm.render_map_dot(pm.apply_paths(full_map(synthetic_log()), 0.7)))
+
+
+@pytest.mark.parametrize("metric", ["frequency", "median"])
+def test_dot_declares_start_first_and_all_once(metric):
+    view = pm.apply_paths(full_map(synthetic_log()), 0.5)
+    declared = _declared(pm.render_map_dot(view, metric))
+    assert (declared[0], declared[-1]) == ("start", "end")
+    assert sorted(declared[1:-1]) == sorted(f"a{view.data.activities.index(a)}" for a in view.activities)
+    assert len(_edge_lines(pm.render_map_dot(view, metric))) == view.n_paths

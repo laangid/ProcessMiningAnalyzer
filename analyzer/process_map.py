@@ -263,10 +263,42 @@ def _edge_tooltip(view: MapView, edge: tuple) -> str:
                 *(f"{METRICS[m][1]}: {fmt_duration_auto(perf[f])}" for m, f in _PERF_FIELD.items()))
 
 
+def layout_order(view: MapView) -> tuple:
+    """Urutan deklarasi aktivitas di DOT: DFS dari Start mengikuti edge paling sering.
+
+    Alasan: `dot` memutus siklus lewat DFS menurut urutan deklarasi node, jadi urutan ini
+    menentukan mana yang tampil di atas. BFS diuji dan tidak cukup (Sepsis: ER Triage di
+    baris 14 dari 15).
+
+    Start activities urut frekuensi menurun; tiap cabang ditelusuri sampai habis (penerus urut
+    frekuensi edge menurun) sebelum start berikutnya; seri -> urut ranking aktivitas. Yang tak
+    terjangkau dari Start ditaruh di akhir urut ranking. Iteratif (tanpa batas rekursi).
+    Hanya petunjuk layout; memakai frekuensi absolut apa pun metriknya.
+    """
+    rank = {a: i for i, a in enumerate(view.data.activities)}
+    successors: dict = {}
+    for (a, b), count in view.edge_freq.items():
+        successors.setdefault(a, []).append((-count, rank[b], b))
+    starts = sorted((-count, rank[a], a) for a, count in view.start.items())
+    stack = [a for _, _, a in reversed(starts)]       # puncak stack = dikunjungi lebih dulu
+    order, seen = [], set()
+    while stack:
+        act = stack.pop()
+        if act in seen:
+            continue
+        seen.add(act)
+        order.append(act)
+        stack.extend(b for _, _, b in sorted(successors.get(act, ()), reverse=True) if b not in seen)
+    order += sorted((a for a in view.activities if a not in seen), key=rank.__getitem__)
+    return tuple(order)
+
+
 def render_map_dot(view: MapView, metric: str = "frequency") -> str:
     """DOT peta untuk satu metrik. Deterministik: hanya struktur dan angka yang ditampilkan.
 
-    ID node: a<peringkat aktivitas>, 'start', 'end'. Layout atas ke bawah.
+    ID node: a<peringkat aktivitas>, 'start', 'end'. Layout atas ke bawah. Deklarasi: start,
+    aktivitas menurut layout_order, end; edge per sumber dalam urutan itu, target urut
+    frekuensi menurun.
     """
     if metric not in METRICS:
         raise ValueError(f"Metrik tidak dikenal: {metric!r}")
@@ -280,11 +312,15 @@ def render_map_dot(view: MapView, metric: str = "frequency") -> str:
              + (f', label="{_label(PERF_NOTE)}", labelloc=b' if is_perf else "") + "];",
              '  node [shape=box, style="rounded,filled", fontname="Arial", fontsize=12, color="#4A5A70"];',
              '  edge [fontname="Arial", fontsize=10, arrowsize=0.7];']
-    for name, text, ends in (("start", "Start", view.start), ("end", "End", view.end)):
+
+    def endpoint_node(name: str, text: str, ends: Mapping) -> str:
         tip = _tip(f"{text}: {fmt_int(sum(ends.values()))} case")
-        lines.append(f'  {name} [label="{text}", shape=circle, style="dashed", color="{ENDPOINT_COLOR}", '
-                     f'tooltip="{tip}"];')
-    for act in sorted(view.activities, key=rank.__getitem__):
+        return (f'  {name} [label="{text}", shape=circle, style="dashed", color="{ENDPOINT_COLOR}", '
+                f'tooltip="{tip}"];')
+
+    order = layout_order(view)
+    lines.append(endpoint_node("start", "Start", view.start))
+    for act in order:
         value = node_values[act]
         level = _level(_fraction(value, n_lo, n_hi))
         font = "white" if level >= WHITE_TEXT_FROM else "black"
@@ -295,29 +331,40 @@ def render_map_dot(view: MapView, metric: str = "frequency") -> str:
         lines.append(f'  a{rank[act]} [label="{_label(act, fmt_int(value))}", fillcolor="{NODE_FILLS[level]}", '
                      f'fontcolor="{font}", tooltip="{_tip(*tip)}"];')
 
+    lines.append(endpoint_node("end", "End", view.end))
+
     values = {e: metric_value(view, e, metric) for e in view.edge_freq}
     # edge start/end ikut skala yang sama hanya pada metrik frekuensi (tidak punya durasi)
     scale = list(values.values()) + ([] if is_perf else list(view.start.values()) + list(view.end.values()))
     lo, hi = (min(scale), max(scale)) if scale else (0, 0)
 
-    for edge in sorted(values, key=lambda e: (rank[e[0]], rank[e[1]])):
+    def activity_edge(edge: tuple) -> str:
         frac = _fraction(values[edge], lo, hi)
         color = PERF_EDGE_COLORS[_level(frac)] if is_perf else FREQ_EDGE_COLOR
         text = fmt_duration_auto(values[edge]) if is_perf else fmt_int(values[edge])
         tip = _edge_tooltip(view, edge)
-        lines.append(f'  a{rank[edge[0]]} -> a{rank[edge[1]]} [label="{_label(EDGE_LABEL_PAD + text)}", '
-                     f'penwidth={PEN_MIN + (PEN_MAX - PEN_MIN) * frac:.1f}, color="{color}", '
-                     f'tooltip="{tip}", labeltooltip="{tip}"];')
+        return (f'  a{rank[edge[0]]} -> a{rank[edge[1]]} [label="{_label(EDGE_LABEL_PAD + text)}", '
+                f'penwidth={PEN_MIN + (PEN_MAX - PEN_MIN) * frac:.1f}, color="{color}", '
+                f'tooltip="{tip}", labeltooltip="{tip}"];')
 
-    endpoint_edges = ([("start", f"a{rank[a]}", "Start", a, n) for a, n in
-                       sorted(view.start.items(), key=lambda x: rank[x[0]])]
-                      + [(f"a{rank[a]}", "end", a, "End", n) for a, n in
-                         sorted(view.end.items(), key=lambda x: rank[x[0]])])
-    for source, target, from_text, to_text, count in endpoint_edges:
+    def endpoint_edge(source: str, target: str, from_text: str, to_text: str, count: int) -> str:
         width = PEN_MIN if is_perf else PEN_MIN + (PEN_MAX - PEN_MIN) * _fraction(count, lo, hi)
         label = "" if is_perf else f'label="{_label(EDGE_LABEL_PAD + fmt_int(count))}", '
         tip = _tip(f"{from_text} → {to_text}", f"{fmt_int(count)} case")
-        lines.append(f'  {source} -> {target} [{label}style=dashed, penwidth={width:.1f}, '
-                     f'color="{ENDPOINT_COLOR}", tooltip="{tip}", labeltooltip="{tip}"];')
+        return (f'  {source} -> {target} [{label}style=dashed, penwidth={width:.1f}, '
+                f'color="{ENDPOINT_COLOR}", tooltip="{tip}", labeltooltip="{tip}"];')
+
+    # per sumber: start, lalu aktivitas menurut `order`; target urut frekuensi menurun (End terakhir bila seri)
+    for act in sorted(view.start, key=order.index):
+        lines.append(endpoint_edge("start", f"a{rank[act]}", "Start", act, view.start[act]))
+    for source in order:
+        targets = [(-count, rank[b], b) for (a, b), count in view.edge_freq.items() if a == source]
+        if source in view.end:
+            targets.append((-view.end[source], len(rank), None))
+        for _, _, target in sorted(targets, key=lambda t: t[:2]):
+            if target is None:
+                lines.append(endpoint_edge(f"a{rank[source]}", "end", source, "End", view.end[source]))
+            else:
+                lines.append(activity_edge((source, target)))
     lines.append("}")
     return "\n".join(lines) + "\n"

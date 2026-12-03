@@ -441,8 +441,9 @@ Semua cocok; filter terlama 0,52 s (jauh di bawah batas 10 s).
 - `analyzer/formatting.py`: `fmt_duration_auto`. `scripts/inspect_log.py`: `--map [--map-metric] [--map-activities] [--map-paths]`; `--render` kini juga berlaku untuk `--map` (SVG + DOT).
 - `tests/test_process_map.py` (baru), `tests/test_formatting.py`. Log sintetis tidak diubah.
 - Di luar / beda dari rencana: (1) escape DOT: Graphviz memperlakukan backslash berbeda, jadi label ×2 dan tooltip ×4, `&` → `&amp;` (diuji sampai SVG); (2) label edge diberi 3 spasi karena garis tebal self-loop menutupi angka pertama ("1,0 hari" terbaca ",0 hari"); (3) `MapView` tidak menyimpan jumlah path peta penuh (usulan awal `paths_total_full`): pemanggil memakai `MapData` k = semua; (4) tidak ada penanganan khusus aktivitas bertipe campuran (normalisasi menjadikannya teks).
+- **D-1 perbaikan layout:** peta Sepsis 100/100 terbaca terbalik (urutan deklarasi mengikuti ranking), sehingga node kini dideklarasikan menurut `layout_order` (DFS iteratif dari Start mengikuti edge paling sering; tanpa `weight`/`rank`/`constraint`; ID dan angka tidak berubah). BFS yang diminta semula diuji dan tidak cukup (ER Triage di baris 14 dari 15), sedangkan DFS menaruhnya di baris 3, dengan konsekuensi IV Liquid dan IV Antibiotics turun lebih bawah. 6 node teratas versi final: Sepsis 100/100 = Start, ER Registration, ER Triage, ER Sepsis Triage, Admission IC, LacticAcid (3156×1279 pt; sebelum 3517×1037); Path 20% = Start, ER Registration, ER Triage, ER Sepsis Triage, IV Liquid, IV Antibiotics (477×957 pt; sebelum 667×796). BPIC17 tidak diukur ulang (cache sudah dihapus).
 
-**Hasil test:** `python -m pytest -q` → **712 passed**, 0 failed (576 lama + 136 baru).
+**Hasil test:** `python -m pytest -q` → **719 passed**, 0 failed (576 lama + 143 baru).
 
 **Pengukuran langkah 2** (skrip scratch di luar repo):
 | | Sepsis | BPIC17 |
@@ -467,14 +468,15 @@ Case tak terwakili (punya event di aktivitas yang dibuang) bila memakai `filter_
 - BPIC17 100/100 (fungsi `run_map` yang sama, atas cache hasil parse; file tidak di-parse ulang lewat CLI): 26 aktivitas, 178 edge, 191 path, start 1 / end 12; hitung 4,6 s, render 0,9 s. Aktivitas 50%: 14 aktivitas, 58 edge. Aktivitas 0%: 9.639 case tanpa aktivitas tampil. Path 25%: 45 edge, 50 path. Log aktif tidak berubah. Cache dihapus.
 
 **Checklist uji CLI** (Command Prompt, folder repo, `venv\Scripts\activate`):
-- Lakukan: `python -m pytest -v`. Cek: 712 passed.
+- Lakukan: `python -m pytest -v`. Cek: 719 passed.
 - Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map`. Cek: "16 dari 16 tampil"; "115 tampil dari 115"; "135 dari 135 path (termasuk edge start/end)"; case tanpa aktivitas tampil 0; Start 6 aktivitas (ER Registration 995 teratas), End 14 aktivitas; 3 edge teratas seperti di atas.
 - Lakukan: tambah `--map-activities 50`. Cek: "9 dari 16 tampil"; 71 edge; 85 path; start 6 / end 8; Leucocytes → CRP 1.785 (naik dari 1.778 karena path digabung).
 - Lakukan: `... --map --map-activities 0`. Cek: 1 aktivitas (Leucocytes), 1 edge (self-loop 2.371), 3 path, case tanpa aktivitas tampil 38.
 - Lakukan: `... --map --map-paths 20`. Cek: "11 dari 16 tampil"; 25 edge; "28 dari 135 path"; start 1 / end 2.
 - Lakukan: `... --map --map-paths 25`. Cek: 11 aktivitas; 31 edge; 35 path.
 - Lakukan: `... --map --map-metric median`. Cek: teratas Release E → Return ER 112,7 hari; Release C → Return ER 69,7 hari; Release A → Return ER 47,3 hari.
-- Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map --map-metric median --render %TEMP%\pm_map` lalu `start "" "%TEMP%\pm_map\sepsis_cases_map_median_a100_p100.svg"` (buka di browser). Cek: peta atas ke bawah, Start/End dan edge-nya putus-putus tanpa durasi, label durasi gaya Indonesia, catatan "log satu timestamp per event → durasi aktivitas tidak tersedia" di bawah, tooltip node/edge muncul saat disorot. Hapus folder `%TEMP%\pm_map`.
+- Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map --map-metric median --render %TEMP%\pm_map` lalu `start "" "%TEMP%\pm_map\sepsis_cases_map_median_a100_p100.svg"` (buka di browser). Cek: peta atas ke bawah dengan urutan atas Start → ER Registration → ER Triage → ER Sepsis Triage, Start/End dan edge-nya putus-putus tanpa durasi, label durasi gaya Indonesia, catatan "log satu timestamp per event → durasi aktivitas tidak tersedia" di bawah, tooltip node/edge muncul saat disorot.
+- Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map --render %TEMP%\pm_map` lalu `start "" "%TEMP%\pm_map\sepsis_cases_map_frequency_a100_p100.svg"`. Cek: urutan atas Start → ER Registration → ER Triage → ER Sepsis Triage, garis putus-putus untuk Start/End, tooltip muncul. Hapus folder `%TEMP%\pm_map`.
 - Lakukan: `python scripts\inspect_log.py data\synthetic_edge_cases.xes --map`. Cek: 7 aktivitas, 13 edge, 18 path, start A_Create Application 11, end 4 aktivitas, edge teratas W_Assess potential fraud → W_Assess potential fraud 12.
 - Lakukan: `... data\synthetic_edge_cases.xes --map --map-activities 0`. Cek: 1 aktivitas, case tanpa aktivitas tampil 7, 3 path.
 - Lakukan: `git log 0c9cc90..HEAD --format=%B | findstr /i "Co-Authored Claude-Session Generated"`. Cek: tidak ada keluaran.
