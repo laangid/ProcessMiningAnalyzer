@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from analyzer.formatting import (MISSING, fmt_dec, fmt_days, fmt_int, fmt_pct, fmt_seconds,  # noqa: E402
+from analyzer.formatting import (MISSING, fmt_dec, fmt_days, fmt_duration_auto, fmt_int, fmt_pct, fmt_seconds,  # noqa: E402
                                  fmt_ts, fmt_ts_utc, fmt_value)
 
 
@@ -64,3 +64,17 @@ def test_fmt_value():
     assert fmt_value(1234.5678) == "1.234,5678"
     assert fmt_value("A,b.c") == "A,b.c"
     assert fmt_value(pd.Timestamp("2016-01-01 09:51:15", tz="UTC")) == "2016-01-01 09:51:15"
+
+
+@pytest.mark.parametrize("seconds, expected", [
+    (0, "0 detik"), (0.5, "0 detik"), (1.5, "2 detik"), (2.5, "2 detik"), (45, "45 detik"),   # half-even
+    (59.4, "59 detik"), (59.5, "1,0 menit"), (59.6, "1,0 menit"), (60, "1,0 menit"), (90, "1,5 menit"),
+    (3594, "59,9 menit"), (3599, "1,0 jam"), (3600, "1,0 jam"), (11520, "3,2 jam"),
+    (86040, "23,9 jam"), (86399, "1,0 hari"), (86400, "1,0 hari"), (1892160, "21,9 hari"),
+    (86400 * 1234.5, "1.234,5 hari"),
+    (-30, "-30 detik"), (-11520, "-3,2 jam"), (-0.4, "0 detik"),
+    (np.float64(120), "2,0 menit"), (np.int64(7), "7 detik"),
+    (None, MISSING), (float("nan"), MISSING), (pd.NA, MISSING),
+])
+def test_fmt_duration_auto(seconds, expected):
+    assert fmt_duration_auto(seconds) == expected

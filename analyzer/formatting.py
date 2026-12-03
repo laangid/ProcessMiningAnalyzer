@@ -70,6 +70,32 @@ def fmt_seconds(x, nd: int = 1) -> str:
     return MISSING if _is_missing(x) else fmt_dec(x, nd) + " detik"
 
 
+def fmt_duration_auto(seconds) -> str:
+    """Durasi (detik) dengan satuan otomatis: detik (bulat), menit/jam/hari (1 desimal).
+
+    Dipakai Process Map; durasi case di tempat lain tetap dalam hari (fmt_days).
+    Satuan dipilih SETELAH pembulatan: satuan terkecil yang nilainya, sesudah dibulatkan,
+    masih di bawah 60 detik / 60 menit / 24 jam (59,6 s -> '1,0 menit', bukan '60 detik').
+    Pembulatan format() Python adalah half-even: 0,5 s -> '0 detik', 2,5 s -> '2 detik'.
+    Nilai negatif tetap ditampilkan bertanda minus (tidak disembunyikan / di-clamp);
+    yang dibulatkan ke nol tanpa minus. None/NaN -> MISSING.
+    """
+    if _is_missing(seconds):
+        return MISSING
+    x = float(seconds)
+    if math.isinf(x):
+        return fmt_dec(x)
+    a = abs(x)
+    for unit, size, limit, nd in (("detik", 1, 60, 0), ("menit", 60, 60, 1), ("jam", 3600, 24, 1),
+                                  ("hari", 86400, None, 1)):
+        value = a / size
+        if limit is None or float(f"{value:.{nd}f}") < limit:
+            break
+    text = fmt_dec(value, nd)
+    sign = "-" if x < 0 and float(f"{value:.{nd}f}") != 0 else ""
+    return f"{sign}{text} {unit}"
+
+
 def fmt_bytes(n) -> str:
     """Ukuran file: 176271 -> '172,1 KiB'; 27053670 -> '25,8 MiB'; < 1 KiB dalam byte."""
     if _is_missing(n):
