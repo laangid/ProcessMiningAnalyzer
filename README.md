@@ -332,6 +332,34 @@ Tab **Evaluation** menilai model aktif (hasil **Jalankan Alpha Miner** / **Jalan
 
 **Di ringkasan run (JSON).** Field `evaluation` berisi `null` bila belum dievaluasi. Bila sudah: `started_at`, `finished_at`, `total_wall_seconds`, `settings` (batas waktu, urutan eksekusi), `complete` (`false` bila dihentikan), `stopped_by_user`, dan `metrics` per dimensi (`status` `ok`/`na`, `value`, `seconds`, `error`, `error_kind`, `diagnostics`, `warnings`, `details`).
 
+## 3f. Map: Process Map (Tahap 2)
+
+Tab **Map** menampilkan peta proses dari **log aktif** (log setelah filter). Peta ini adalah **directly-follows graph (DFG)**: panah A → B berarti B terjadi tepat setelah A pada case yang sama. Peta **bukan model formal**, jadi tidak dipakai untuk soundness atau metrik. Untuk itu pakai Discovery dan Evaluation. Semua angka berasal dari fungsi PM4Py.
+
+**Metrik**
+
+| Grup | Pilihan | Arti pada panah |
+|---|---|---|
+| Frekuensi | absolut (default) | berapa kali A langsung diikuti B |
+| Frekuensi | case | berapa case yang memuat A → B |
+| Performa | mean, median, total, min, max | waktu antara A dan B |
+
+Pada metrik performa, kotak aktivitas tetap menampilkan frekuensi absolut. Log dengan satu timestamp per event tidak punya durasi aktivitas.
+
+**Dua slider**
+
+- **Aktivitas** (default 100%): menyisakan aktivitas yang paling sering. Log diproyeksikan ke aktivitas itu lalu semua angka dihitung ulang, sehingga path yang melewati aktivitas tersembunyi **digabung** dan durasinya menjadi waktu antar-aktivitas yang tampil. Case yang semua aktivitasnya tersembunyi dilaporkan jumlahnya. Hitungan dimulai saat slider dilepas.
+- **Path** (default 30%): hanya membuang panah yang jarang (filter DFG PM4Py, dasar frekuensi absolut). Semua aktivitas tetap tampil dan tetap terhubung dari Start sampai End.
+
+Slider **bukan filter**: log aktif, Statistics, Cases, Discovery, dan Evaluation tidak berubah. Beda dengan Disco: Aktivitas 0% berarti **aktivitas** paling sering, bukan **varian** paling sering.
+
+**Ekspor**: tombol **Ekspor PNG…** / **Ekspor SVG…**, atau **File → Ekspor → Process Map**. Isinya peta yang sedang tampil (PNG 150 dpi; SVG memuat tooltip semua nilai bila dibuka di browser). Tooltip tidak tampil di dalam aplikasi.
+
+**Catatan performa**
+
+- Log besar seperti BPIC17 (±1,2 juta event) butuh beberapa detik per posisi slider Aktivitas: terukur ±5 detik (headless, laptop normal) sampai ±20 detik (GUI, laptop memakai baterai). Posisi yang sudah pernah dihitung diambil dari cache. Slider Path dan ganti metrik hanya merender ulang (±1 detik).
+- Selama **discovery** berjalan, peta tidak memulai hitungan atau render baru supaya waktu discovery tidak terpengaruh. Hitungan peta yang **sudah berjalan** saat discovery dimulai tetap diselesaikan dan bisa menambah waktu discovery yang tercatat. Untuk mencatat waktu discovery BPIC17, jalankan setelah peta selesai tampil.
+
 ## 4. Struktur folder
 
 ```

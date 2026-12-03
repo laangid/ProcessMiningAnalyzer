@@ -468,12 +468,12 @@ Case tak terwakili (punya event di aktivitas yang dibuang) bila memakai `filter_
 - BPIC17 100/100 (fungsi `run_map` yang sama, atas cache hasil parse; file tidak di-parse ulang lewat CLI): 26 aktivitas, 178 edge, 191 path, start 1 / end 12; hitung 4,6 s, render 0,9 s. Aktivitas 50%: 14 aktivitas, 58 edge. Aktivitas 0%: 9.639 case tanpa aktivitas tampil. Path 25%: 45 edge, 50 path. Log aktif tidak berubah. Cache dihapus.
 
 **Checklist uji CLI** (Command Prompt, folder repo, `venv\Scripts\activate`):
-- Lakukan: `python -m pytest -v`. Cek: 719 passed.
+- Lakukan: `python -m pytest -v`. Cek: 719 passed (setelah D-2: lihat entri D-2).
 - Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map`. Cek: "16 dari 16 tampil"; "115 tampil dari 115"; "135 dari 135 path (termasuk edge start/end)"; case tanpa aktivitas tampil 0; Start 6 aktivitas (ER Registration 995 teratas), End 14 aktivitas; 3 edge teratas seperti di atas.
 - Lakukan: tambah `--map-activities 50`. Cek: "9 dari 16 tampil"; 71 edge; 85 path; start 6 / end 8; Leucocytes → CRP 1.785 (naik dari 1.778 karena path digabung).
 - Lakukan: `... --map --map-activities 0`. Cek: 1 aktivitas (Leucocytes), 1 edge (self-loop 2.371), 3 path, case tanpa aktivitas tampil 38.
-- Lakukan: `... --map --map-paths 20`. Cek: "11 dari 16 tampil"; 25 edge; "28 dari 135 path"; start 1 / end 2.
-- Lakukan: `... --map --map-paths 25`. Cek: 11 aktivitas; 31 edge; 35 path.
+- Lakukan: `... --map --map-paths 20`. Cek: "16 dari 16 tampil"; 31 edge; "38 dari 135 path"; start 1 / end 6. (diperbarui D-2: keep_all_activities=True)
+- Lakukan: `... --map --map-paths 25`. Cek: 16 aktivitas; 37 edge; 45 path; start 1 / end 7. (diperbarui D-2: keep_all_activities=True)
 - Lakukan: `... --map --map-metric median`. Cek: teratas Release E → Return ER 112,7 hari; Release C → Return ER 69,7 hari; Release A → Return ER 47,3 hari.
 - Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map --map-metric median --render %TEMP%\pm_map` lalu `start "" "%TEMP%\pm_map\sepsis_cases_map_median_a100_p100.svg"` (buka di browser). Cek: peta atas ke bawah dengan urutan atas Start → ER Registration → ER Triage → ER Sepsis Triage, Start/End dan edge-nya putus-putus tanpa durasi, label durasi gaya Indonesia, catatan "log satu timestamp per event → durasi aktivitas tidak tersedia" di bawah, tooltip node/edge muncul saat disorot.
 - Lakukan: `python scripts\inspect_log.py data\sepsis_cases.xes.gz --map --render %TEMP%\pm_map` lalu `start "" "%TEMP%\pm_map\sepsis_cases_map_frequency_a100_p100.svg"`. Cek: urutan atas Start → ER Registration → ER Triage → ER Sepsis Triage, garis putus-putus untuk Start/End, tooltip muncul. Hapus folder `%TEMP%\pm_map`.
@@ -487,3 +487,67 @@ Case tak terwakili (punya event di aktivitas yang dibuang) bila memakai `filter_
 - Bahan D-2: tooltip membuat SVG memakai `<a>`; render QtSvg offscreen sudah dicek (bentuk tetap tergambar), tooltip di `GraphViewer` belum dicek. Pada peta penuh teks kecil saat Fit, zoom tetap perlu.
 
 **Langkah berikutnya:** D-2 (tab Map, slider, ekspor, README); lalu E.
+
+## Sesi D-2 — 2026-12-03
+**Scope:** brief D-2: tab Map di GUI (metrik, slider, ringkasan, ekspor), `keep_all_activities=True`, default Path, pengukuran, README.
+
+**Perubahan:**
+- `CLAUDE.md` versi pemilik repo. `analyzer/process_map.py`: `keep_all_activities=True`, `DEFAULT_PATHS_PCT = 30`, `write_map_image`.
+- `gui/map_controller.py` (baru): cache per (revision, k) maks. 6 (peta penuh tidak dibuang), hitung & render di background tanpa `busy`, lazy, *latest wins*, tidak memulai job baru selama discovery.
+- `gui/map_view.py` (baru): tab Map. `gui/graph_viewer.py`: `set_banner` ("Merender peta…" di atas gambar). `gui/main_window.py`: menu **Ekspor → Process Map**.
+- `analyzer/model_export.py`: `_atomic_bytes` → `atomic_bytes` (publik); perilaku ekspor model tidak berubah, test lama pass.
+- `scripts/measure_gui.py --map`, `tests/test_gui_map.py` (baru), README §3f.
+- Beda dari rencana: *latest wins* memakai pembandingan setelan saat job selesai (satu job per jalur), bukan nomor permintaan; `gui/placeholder.py` tinggal `NO_LOG_TEXT` (kelas placeholder tidak terpakai lagi).
+
+**Hasil test:** `python -m pytest -q` → **761 passed**, 0 failed (719 lama + 42 baru).
+
+**Pengukuran default Path** (Aktivitas 100%; Fit = min(1060/w, 600/h)):
+| | Path | Aktivitas | Edge | Path (n) | Ukuran pt | Fit |
+|---|---|---|---|---|---|---|
+| Sepsis | 10 / 20 / 30 / 100% | 16/16 | 22 / 31 / 43 / 115 | 29 / 38 / 51 / 135 | 661×998 / 775×998 / 895×1078 / 3147×1271 | 0,60 / 0,60 / 0,56 / 0,34 |
+| BPIC17 | 10 / 20 / 30 / 100% | 26/26 | 42 / 46 / 59 / 178 | 44 / 50 / 65 / 191 | 1450×868 / 1670×949 / 1834×1054 / 3699×1754 | 0,69 / 0,63 / 0,57 / 0,29 |
+
+Urutan atas Sepsis (semua posisi): Start → ER Registration → ER Triage → ER Sepsis Triage. BPIC17: Start → A_Create Application → A_Submitted → W_Handle leads.
+
+**Fit nyata di viewer** (Sepsis, offscreen, Path 30% / 20%):
+| Jendela | Viewport | Fit 30% | Fit 20% |
+|---|---|---|---|
+| 1366×768 | 1042×589 | 0,52 | 0,56 |
+| 1366×705 (± maksimal di layar 768) | 1042×526 | 0,46 | 0,50 (0,499) |
+| 1920×1080 / 1920×1017 | 1596×901 / 838 | 0,81 / 0,75 | 0,87 / 0,81 |
+
+Aturan cadangan tidak terpicu → tetap 30. Kolom kiri tidak perlu scroll di keempat ukuran.
+
+**Hasil di data asli** (`measure_gui.py --map`, offscreen 1366×768, laptop memakai baterai, CPU 1,3 GHz):
+| | Sepsis | BPIC17 |
+|---|---|---|
+| Buka tab → peta pertama | 0,96 s | 25,3 s (hitung 19,7 + render 5,6) |
+| Slider Aktivitas 100 → 50 | 0,87 s | 14,6 s (hitung 13,9) |
+| Slider Path / ganti metrik | 0,77 / 0,74 s | 0,78 / 0,68 s |
+| Jeda event loop maks | 217 ms | 1.043 ms (peta pertama), 332 ms (slider Aktivitas) |
+
+Headless pada kondisi yang sama: hitung BPIC17 10,3–11,3 s (D-1: 4,6–6,5 s). Jadi sebagian besar selisih dari kondisi mesin, sisanya kira-kira dari jalur GUI (rebutan GIL; belum dibuktikan). Cache dihapus.
+
+**Checklist uji manual GUI** (Command Prompt: `venv\Scripts\activate`, `python main.py`):
+- Lakukan: impor `data\sepsis_cases.xes.gz`, **Gunakan mapping**, buka tab **Map**. Cek: Aktivitas 100%, Path 30%, Metrik "Frekuensi absolut"; "16 dari 16 aktivitas"; "51 dari 135 path (peta proyeksi, termasuk start/end)"; urutan atas Start → ER Registration → ER Triage; panah ER Registration → ER Triage 971.
+- Lakukan: Metrik → **Durasi median**. Cek: banner "Merender peta…" lalu label durasi; ER Registration → ER Triage "7,9 menit", ER Triage → ER Sepsis Triage "25 detik".
+- Lakukan: slider **Path** ke 100. Cek: "135 dari 135 path".
+- Lakukan: Path kembali 30, **Aktivitas** 50 (geser lalu lepas). Cek: label "9 dari 16 aktivitas" ikut saat digeser; ringkasan "9 dari 16 aktivitas", "27 dari 85 path … · 135 path di peta penuh".
+- Lakukan: ketik 0 di spinbox Aktivitas, Enter. Cek: "1 dari 16 aktivitas", "3 dari 3 path", "38 case tanpa aktivitas tampil".
+- Lakukan: zoom/geser peta, pindah tab, kembali ke **Map**. Cek: peta, zoom, dan slider tidak berubah.
+- Lakukan: Aktivitas 100. Tab Map terbuka → **Filter…** → **Tambah ▾** Attribute, kolom activity, mode Mandatory, nilai `Release A` → **Apply**. Cek: status menghitung lalu peta baru; "12 dari 12 aktivitas", "34 dari 104 path", "Log aktif: 671 case · 11.025 event"; slider tetap 100 / 30. Setelah itu **Reset semua** + Apply.
+- Lakukan: **Ekspor PNG…** lalu **File → Ekspor → Process Map → SVG...**. Cek: nama default `sepsis_cases_map_<metrik>_a100_p30`, file terbuka (SVG di browser), isi sama dengan tampilan.
+- Lakukan: buka **File → Ekspor → Process Map** sebelum tab Map pernah dibuka pada log baru. Cek: PNG/SVG nonaktif.
+- Lakukan: impor `data\synthetic_edge_cases.xes`, tab **Discovery** → **Jalankan Alpha Miner**, tab **Evaluation** → **Evaluasi model**. Cek: Not Sound · fitness 0,6666 · precision 0,5250 · generalization 0,4960 · simplicity 0,8750.
+- Lakukan (opsional, BPIC17): buka tab Map; saat "Menghitung peta…" klik tab lain, **Filter…**, tab Discovery. Cek: tombol Import, Filter…, dan discovery tetap aktif; peta muncul setelah selesai.
+- Lakukan (opsional, BPIC17): jalankan **Jalankan Inductive Miner**, lalu saat berjalan buka tab Map dan geser Aktivitas. Cek: "Menunggu discovery selesai sebelum memproses peta…", peta diproses sesudahnya.
+- Lakukan (BPIC17, atau Sepsis secepatnya setelah slider dilepas): tutup aplikasi saat "Menghitung peta…". Cek: tanpa dialog konfirmasi, jendela menunggu lalu tertutup tanpa traceback.
+- Lakukan: `git log b933dc5..HEAD --format=%B | findstr /i "Co-Authored Claude-Session Generated"`. Cek: tidak ada keluaran.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Pada Fit, teks peta Sepsis di layar 1366×768 kecil (±6 px); zoom tetap perlu.
+- Job peta yang sudah berjalan saat discovery dimulai bisa menambah waktu discovery (ditulis di README).
+- Pengukuran BPIC17 sebaiknya diulang dengan charger terpasang bila angkanya akan dilaporkan.
+- README §4 Struktur folder belum menyebut modul Map (di luar scope; sesi E).
+
+**Langkah berikutnya:** sesi E.
