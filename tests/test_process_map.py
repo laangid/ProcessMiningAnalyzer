@@ -1,0 +1,227 @@
+"""Process Map headless: analyzer/process_map.py."""
+
+from __future__ import annotations
+
+import dataclasses
+import warnings
+
+import pandas as pd
+import pm4py
+import pytest
+from pandas.testing import assert_frame_equal
+from pm4py.algo.discovery.dfg.adapters.pandas import df_statistics
+from pm4py.algo.filtering.dfg import dfg_filtering
+
+from analyzer import process_map as pm
+from analyzer.discovery import EmptyLogError, pm4py_input
+from analyzer.filters import AttributeFilter
+from analyzer.loader import ACT_COL, CASE_COL
+from analyzer.mapping import auto_mapping, normalize
+from tests.discovery_fixtures import H, T0, log_from_rows, log_from_traces, tied_order_log
+from tests.filter_fixtures import random_log
+from tests.synthetic_log import build_dataframe
+
+
+@pytest.fixture(autouse=True)
+def _quiet():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        yield
+
+
+def synthetic_log() -> pd.DataFrame:
+    raw = build_dataframe()
+    return normalize(raw, auto_mapping(raw.columns)).df
+
+
+def skip_log() -> pd.DataFrame:
+    """a(0h) b(1h) c(3h) dua case; a(0h) c(5h) satu case. b paling jarang."""
+    rows = []
+    for case in ("c1", "c2"):
+        rows += [(case, "a", T0), (case, "b", T0 + H), (case, "c", T0 + 3 * H)]
+    rows += [("c3", "a", T0), ("c3", "c", T0 + 5 * H)]
+    return log_from_rows(rows)
+
+
+def full_map(df, **kwargs) -> pm.MapData:
+    return pm.compute_map(df, len(pm.activity_ranking(df)), **kwargs)
+
+
+def assert_equals_pm4py(data: pm.MapData, log: pd.DataFrame) -> None:
+    dfg, start, end = pm4py.discover_dfg(pm4py_input(log))
+    assert (dict(data.edge_freq), dict(data.start), dict(data.end)) == (dict(dfg), dict(start), dict(end))
+    perf = pm4py.discover_performance_dfg(pm4py_input(log), perf_aggregation_key="all")[0]
+    assert set(data.edge_perf) == set(perf)
+    for edge, values in data.edge_perf.items():
+        assert dict(values) == {k: perf[edge][k] for k in pm.PERF_KEYS}
+    assert dict(data.node_freq) == pm4py.get_event_attribute_values(pm4py_input(log), ACT_COL)
+    assert dict(data.node_case_freq) == pm4py.get_event_attribute_values(
+        pm4py_input(log), ACT_COL, count_once_per_case=True)
+    assert dict(data.edge_case_freq) == df_statistics.get_dfg_graph(
+        pm4py_input(log), measure="frequency", keep_once_per_case=True)
+
+
+LOGS = {"synthetic": synthetic_log, "random": lambda: random_log(3), "tied": tied_order_log, "skip": skip_log}
+
+
+# ==================================================================== angka
+@pytest.mark.parametrize("name", LOGS)
+def test_full_map_equals_pm4py(name):
+    df = LOGS[name]()
+    data = full_map(df)
+    assert_equals_pm4py(data, df)
+    assert data.cases_without_visible == 0
+    assert data.n_events_projected == data.n_events == len(df)
+
+
+@pytest.mark.parametrize("pct", [0.0, 0.25, 0.5, 0.75])
+@pytest.mark.parametrize("name", LOGS)
+def test_partial_map_equals_pm4py_on_isin_projection(name, pct):
+    df = LOGS[name]()
+    ranking = pm.activity_ranking(df)
+    k = pm.activities_k(len(ranking), pct)
+    data = pm.compute_map(df, k, ranking=ranking)
+    expected = df[df[ACT_COL].isin([a for a, _ in ranking[:k]])]
+    assert_equals_pm4py(data, expected)
+    assert data.n_events_projected == len(expected)
+    assert data.cases_without_visible == df[CASE_COL].nunique() - expected[CASE_COL].nunique()
+
+
+def test_projection_filter_is_isin():
+    for df in (synthetic_log(), tied_order_log()):
+        keep = tuple(a for a, _ in pm.activity_ranking(df)[:2])
+        got = AttributeFilter(mode="keep_selected", column=ACT_COL, values=keep).apply(pm4py_input(df))
+        assert_frame_equal(got, pm4py_input(df)[df[ACT_COL].isin(keep)])
+
+
+def test_hidden_activity_merges_path():
+    df = skip_log()
+    assert [a for a, _ in pm.activity_ranking(df)] == ["c", "a", "b"]
+    data = pm.compute_map(df, 2)
+    assert dict(data.edge_freq) == {("a", "c"): 3}
+    assert data.edge_perf[("a", "c")]["mean"] == pytest.approx((3 + 3 + 5) / 3 * 3600)
+    assert data.edge_perf[("a", "c")]["sum"] == 11 * 3600
+    assert dict(data.edge_case_freq) == {("a", "c"): 3}
+    assert data.cases_without_visible == 0
+
+
+def test_cases_without_visible_activity():
+    df = log_from_traces({"c1": "aab", "c2": "ab", "c3": "xy", "c4": "z"})
+    data = pm.compute_map(df, 2)
+    assert set(data.activities) == {"a", "b"}
+    assert (data.n_cases, data.cases_without_visible) == (4, 2)
+
+
+# ==================================================================== ranking
+RANK_COUNTS = {"alpha": 5, "Zulu": 3, "beta": 3, "Alfa": 3, "delta": 1, "echo": 1}
+
+
+def _ranking_log():
+    rows = [(f"c{a}{i}", a, T0) for a, n in RANK_COUNTS.items() for i in range(n)]
+    return log_from_rows(rows)
+
+
+def test_ranking_locked_order():
+    # frekuensi menurun, tie-break nama MENURUN (huruf kecil > huruf besar)
+    assert [a for a, _ in pm.activity_ranking(_ranking_log())] == ["alpha", "beta", "Zulu", "Alfa", "echo", "delta"]
+
+
+@pytest.mark.parametrize("pct", [i / 20 for i in range(21)])
+def test_top_k_equals_pm4py_activity_filter(pct):
+    # "bintang": semua aktivitas start & end, jadi cek konektivitas PM4Py tidak menahan apa pun
+    ranking = pm.activity_ranking(_ranking_log())
+    names = list(RANK_COUNTS)
+    dfg = {(names[0], b): 1 for b in names[1:]}
+    ends = {a: 1 for a in names}
+    kept = dfg_filtering.filter_dfg_on_activities_percentage(dfg, dict(ends), dict(ends), dict(RANK_COUNTS), pct)[3]
+    k = pm.activities_k(len(ranking), pct)
+    assert set(kept) == {a for a, _ in ranking[:k]}
+
+
+def test_activities_k_bounds():
+    assert pm.activities_k(16, 0) == 1
+    assert pm.activities_k(16, 0.5) == 9
+    assert pm.activities_k(26, 0.25) == 8
+    assert pm.activities_k(16, 1) == 16
+    assert pm.activities_k(1, 0) == pm.activities_k(1, 1) == 1
+    with pytest.raises(ValueError):
+        pm.activities_k(5, 1.01)
+    with pytest.raises(ValueError):
+        pm.compute_map(skip_log(), 4)
+
+
+# ==================================================================== slider Path
+@pytest.mark.parametrize("pct", [0.0, 0.2, 0.25, 0.5, 0.75, 1.0])
+@pytest.mark.parametrize("name", LOGS)
+def test_paths_equals_pm4py(name, pct):
+    data = full_map(LOGS[name]())
+    view = pm.apply_paths(data, pct)
+    dfg, start, end, counts = dfg_filtering.filter_dfg_on_paths_percentage(
+        dict(data.edge_freq), dict(data.start), dict(data.end), dict(data.node_freq), pct,
+        keep_all_activities=False)
+    assert (dict(view.edge_freq), dict(view.start), dict(view.end)) == (dfg, start, end)
+    assert set(view.activities) == set(counts)
+    assert set(view.edge_case_freq) == set(view.edge_perf) == set(dfg)
+    assert set(view.node_freq) == set(view.node_case_freq) == set(counts)
+    assert all(a in counts and b in counts for a, b in dfg)
+    assert set(start) <= set(counts) and set(end) <= set(counts)
+
+
+def test_paths_does_not_change_data():
+    data = full_map(synthetic_log())
+    before = (dict(data.edge_freq), dict(data.start), dict(data.end), dict(data.node_freq))
+    pm.apply_paths(data, 0)
+    assert before == (dict(data.edge_freq), dict(data.start), dict(data.end), dict(data.node_freq))
+    with pytest.raises(TypeError):
+        data.edge_freq[("x", "y")] = 1
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        data.k = 1
+
+
+@pytest.mark.parametrize("traces, edges", [
+    ({"c1": "aab", "c2": "a"}, {("a", "a"): 1}),     # hanya self-loop
+    ({"c1": "ab", "c2": "a"}, {}),                   # tanpa edge antar-aktivitas
+])
+@pytest.mark.parametrize("pct", [0.0, 1.0])
+def test_single_activity(traces, edges, pct):
+    data = pm.compute_map(log_from_traces(traces), 1)
+    assert dict(data.edge_freq) == edges
+    view = pm.apply_paths(data, pct)
+    assert view.activities == ("a",)
+    assert dict(view.edge_freq) == edges
+    assert view.start["a"] == 2
+    assert view.n_paths == len(edges) + 2
+
+
+# ==================================================================== log aktif & 0 case
+@pytest.mark.parametrize("name", LOGS)
+def test_active_log_unchanged(name):
+    df = LOGS[name]()
+    before = df.copy(deep=True)
+    for k in (1, len(pm.activity_ranking(df))):
+        pm.apply_paths(pm.compute_map(df, k), 0.5)
+    assert_frame_equal(df, before)
+
+
+def test_tied_timestamps_keep_log_order():
+    data = full_map(tied_order_log())
+    assert dict(data.edge_freq) == {("z", "m"): 1, ("m", "a"): 1, ("b", "a"): 1, ("a", "c"): 1}
+    assert dict(data.start) == {"z": 1, "b": 1}
+
+
+def test_empty_log_without_pm4py(monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("PM4Py tidak boleh dipanggil")
+    for name in ("discover_dfg", "discover_performance_dfg", "get_event_attribute_values"):
+        monkeypatch.setattr(pm4py, name, boom)
+    empty = synthetic_log().iloc[0:0]
+    with pytest.raises(EmptyLogError, match="tidak berisi case"):
+        pm.compute_map(empty, 1)
+    with pytest.raises(EmptyLogError):
+        pm.activity_ranking(empty)
+
+
+def test_revision_and_timings():
+    data = full_map(skip_log(), revision=7)
+    assert data.revision == 7
+    assert {"projection", "dfg", "performance", "node_freq", "node_case_freq", "edge_case_freq"} <= set(data.timings)
