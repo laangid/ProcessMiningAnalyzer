@@ -1,6 +1,6 @@
 """Evaluasi model (soundness + 4 metrik PM4Py) di proses anak `multiprocessing`, tanpa GUI.
 
-- DEFAULT_METRICS : registri metrik dalam urutan eksekusi (cepat dulu); DISPLAY_ORDER terpisah.
+- DEFAULT_METRICS : registri metrik dalam urutan eksekusi (soundness terakhir); DISPLAY_ORDER terpisah.
 - read_*          : pembaca hasil mentah PM4Py -> field MetricResult (fungsi murni).
 - run_evaluation  : satu proses anak (spawn) per evaluasi, hasil dikirim per fungsi, batas waktu
                     per fungsi, bisa dihentikan dari luar, spawn ulang setelah timeout/crash.
@@ -196,13 +196,14 @@ class MetricSpec:
     needs_pm4py: bool = True    # anak meng-import PM4Py di fase start, di luar batas waktu metrik
 
 
-# urutan eksekusi: cepat dulu
+# urutan eksekusi: soundness terakhir (selesai instan atau tidak sama sekali), jadi timeout/Hentikan
+# soundness tidak menahan atau membatalkan metrik lain
 DEFAULT_METRICS = (
     MetricSpec("simplicity", "Simplicity", "pm4py.simplicity_petri_net", _simplicity, read_float),
     MetricSpec("fitness", "Fitness", "pm4py.fitness_token_based_replay", _fitness, read_fitness),
     MetricSpec("generalization", "Generalization", "pm4py.generalization_tbr", _generalization, read_float),
-    MetricSpec("soundness", "Soundness", "pm4py.check_soundness", _soundness, read_soundness),
     MetricSpec("precision", "Precision", "pm4py.precision_token_based_replay", _precision, read_float),
+    MetricSpec("soundness", "Soundness", "pm4py.check_soundness", _soundness, read_soundness),
 )
 
 

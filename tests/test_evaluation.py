@@ -121,7 +121,7 @@ def test_values_identical_to_pm4py(log, algorithm):
     assert "DeprecatedWarning" in [w["category"] for w in m["soundness"].warnings]
     assert all(v.seconds >= 0 and v.error is None and v.error_kind is None for v in m.values())
     assert result.complete and not result.stopped_by_user
-    assert result.execution_order == ("simplicity", "fitness", "generalization", "soundness", "precision")
+    assert result.execution_order == ("simplicity", "fitness", "generalization", "precision", "soundness")
     assert [x.key for x in result.ordered()] == list(ev.DISPLAY_ORDER)
     d = result.to_dict()
     assert d["settings"] == {"timeout_seconds_per_metric": 120,
@@ -160,6 +160,33 @@ def test_timeout_then_next_metric_in_new_process(log):
     assert slow.error == "melebihi batas waktu 1 detik"
     assert (nxt.status, nxt.value) == ("ok", 0.5)
     assert result.complete and result.to_dict()["settings"]["timeout_seconds_per_metric"] == 1
+
+
+def test_default_order_runs_soundness_last():
+    assert [s.key for s in ev.DEFAULT_METRICS] == ["simplicity", "fitness", "generalization", "precision",
+                                                   "soundness"]
+
+
+def default_order_fakes():
+    """Urutan DEFAULT_METRICS dengan fungsi tiruan: soundness tidak pernah selesai."""
+    return [fakes.spec(s.key, fakes.sleep_forever if s.key == "soundness" else fakes.value_half)
+            for s in ev.DEFAULT_METRICS]
+
+
+def test_soundness_timeout_keeps_other_values(log):
+    result = run(log, *default_order_fakes(), timeout_s=1)
+    assert result.metrics["soundness"].error_kind == "timeout"
+    assert [m.value for k, m in result.metrics.items() if k != "soundness"] == [0.5] * 4
+    assert result.complete
+
+
+def test_stop_during_soundness_keeps_other_values(log):
+    stop = threading.Event()
+    result = run(log, *default_order_fakes(), stop_event=stop, timeout_s=None,
+                 on_event=lambda kind, key, _r: stop.set() if (kind, key) == ("start", "soundness") else None)
+    assert result.metrics["soundness"].error_kind == "stopped"
+    assert [m.value for k, m in result.metrics.items() if k != "soundness"] == [0.5] * 4
+    assert result.stopped_by_user and not result.complete
 
 
 def test_crash_then_next_metric(log):
