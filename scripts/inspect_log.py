@@ -11,6 +11,8 @@ Pemakaian:
                                   [--export-xes FILE]
                                   [--discover {alpha,inductive} ...] [--render DIR]
                                   [--evaluate [--timeout S]]
+                                  [--map [--map-metric M] [--map-activities P]
+                                   [--map-paths P] [--render DIR]]
 Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
 "--resource none" memaksa resource tidak dipetakan.
 --filters FILE: terapkan filter stack dari file JSON (format analyzer.filters, mis.
@@ -31,6 +33,10 @@ Opsi yang tidak diberikan memakai mapping otomatis (seperti panel Import).
                 log aktif; cetak 5 baris + total. Bila ada --render, JSON memuat `evaluation`.
 --timeout S   : (dengan --evaluate) batas waktu per fungsi dalam detik, atau "none" (tanpa
                 batas); default 120.
+--map         : Process Map log aktif (analyzer.process_map): ringkasan aktivitas, edge, path,
+                5 edge teratas, start/end, waktu. --map-metric frequency (default) / case /
+                mean / median / total / min / max; --map-activities / --map-paths = posisi
+                slider dalam persen 0-100 (default 100). Dengan --render DIR: tulis SVG + DOT.
 Jumlah atribut level log dicetak; atribut pma:* (dari ekspor XES aplikasi ini) dicetak isinya.
 """
 
@@ -48,15 +54,15 @@ if hasattr(sys.stdout, "reconfigure"):   # karakter seperti "→" tidak membuat 
     sys.stdout.reconfigure(errors="replace")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from analyzer import core  # noqa: E402
+from analyzer import core, process_map  # noqa: E402
 from analyzer.discovery import ALGORITHMS, EmptyLogError, discover  # noqa: E402
 from analyzer.evaluation import DEFAULT_TIMEOUT_S, run_evaluation  # noqa: E402
 from analyzer.model_export import MODEL_FORMATS, default_model_filename, export_model  # noqa: E402
 from analyzer.model_export import ModelExportError, environment_info  # noqa: E402
-from analyzer.petri_render import render_model  # noqa: E402
+from analyzer.petri_render import RenderError, render_dot, render_model  # noqa: E402
 from analyzer.filters import FilterError, load_stack  # noqa: E402
 from analyzer.export import EMPTY_LOG_MESSAGE, EXPORT_KINDS, default_filename, export_kind  # noqa: E402
-from analyzer.formatting import fmt_dec, fmt_days, fmt_int, fmt_pct, fmt_seconds  # noqa: E402
+from analyzer.formatting import fmt_dec, fmt_days, fmt_duration_auto, fmt_int, fmt_pct, fmt_seconds  # noqa: E402
 from analyzer.loader import LogValidationError, read_xes_raw  # noqa: E402
 from analyzer.mapping import MappingError, auto_mapping  # noqa: E402
 from analyzer.session import LogSession  # noqa: E402
@@ -76,6 +82,16 @@ def _timeout(text: str) -> float | None:
     return value
 
 
+def _percent(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = -1.0
+    if not 0 <= value <= 100:
+        raise argparse.ArgumentTypeError(f"harus persen 0-100, bukan {text!r}")
+    return value
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Ringkasan impor + mapping event log (alat dev).")
     p.add_argument("path")
@@ -87,13 +103,21 @@ def main(argv=None) -> int:
     p.add_argument("--export-xes", metavar="FILE", help="tulis log aktif ke FILE .xes / .xes.gz")
     p.add_argument("--discover", action="append", choices=list(ALGORITHMS), metavar="ALG",
                    help="jalankan discovery atas log aktif (alpha / inductive; boleh diulang)")
-    p.add_argument("--render", metavar="DIR", help="dengan --discover: tulis SVG, PNG, PNML, JSON ke DIR")
+    p.add_argument("--render", metavar="DIR", help="dengan --discover: tulis SVG, PNG, PNML, JSON; dengan --map: SVG + DOT")
+    p.add_argument("--map", action="store_true", help="Process Map log aktif")
+    p.add_argument("--map-metric", choices=list(process_map.METRICS), default=argparse.SUPPRESS)
+    p.add_argument("--map-activities", type=_percent, default=argparse.SUPPRESS, metavar="P",
+                   help="slider Aktivitas dalam persen (default 100)")
+    p.add_argument("--map-paths", type=_percent, default=argparse.SUPPRESS, metavar="P",
+                   help="slider Path dalam persen (default 100)")
     p.add_argument("--evaluate", action="store_true", help="dengan --discover: soundness + 4 metrik")
     p.add_argument("--timeout", type=_timeout, default=argparse.SUPPRESS, metavar="S",
                    help="batas waktu per fungsi evaluasi (detik atau none; default 120)")
     args = p.parse_args(argv)
-    if args.render and not args.discover:
-        p.error("--render membutuhkan --discover")
+    if args.render and not (args.discover or args.map):
+        p.error("--render membutuhkan --discover atau --map")
+    if not args.map and any(hasattr(args, n) for n in ("map_metric", "map_activities", "map_paths")):
+        p.error("--map-metric / --map-activities / --map-paths membutuhkan --map")
     if args.evaluate and not args.discover:
         p.error("--evaluate membutuhkan --discover")
     if hasattr(args, "timeout") and not args.evaluate:
@@ -185,6 +209,11 @@ def main(argv=None) -> int:
                          timeout_s=getattr(args, "timeout", DEFAULT_TIMEOUT_S)) != 0:
             return 1
 
+    if args.map:
+        run_map(session, raw.filename, getattr(args, "map_metric", "frequency"),
+                getattr(args, "map_activities", 100.0) / 100, getattr(args, "map_paths", 100.0) / 100,
+                args.render)
+
     if not (args.stats or args.export):
         return 0
     stats = compute_log_stats(session.active, resource_mapped=session.mapping.resource is not None,
@@ -272,6 +301,65 @@ def run_discovery(session: LogSession, source: str, algorithm: str, render_dir: 
             continue
         print(f"  {fmt.upper():<5}: {fmt_int(size)} byte, {fmt_seconds(time.perf_counter() - t0, 3)} -> {path}")
     return 0
+
+
+def run_map(session: LogSession, source: str, metric: str, activities_pct: float, paths_pct: float,
+            render_dir: str | None) -> None:
+    """Process Map lewat analyzer.process_map (modul yang sama dengan GUI)."""
+    label = process_map.METRICS[metric][1]
+    print()
+    print(f"== Process Map: {label} (aktivitas {activities_pct * 100:g}%, path {paths_pct * 100:g}%) ==")
+    df = session.active
+    if not len(df):
+        print(process_map.EMPTY_MAP_MESSAGE)
+        return
+    t0 = time.perf_counter()
+    ranking = process_map.activity_ranking(df)
+    k = process_map.activities_k(len(ranking), activities_pct)
+    data = process_map.compute_map(df, k, revision=session.revision, ranking=ranking)
+    view = process_map.apply_paths(data, paths_pct)
+    seconds = time.perf_counter() - t0
+    full = data if k == len(ranking) else process_map.compute_map(df, len(ranking), ranking=ranking)
+
+    print(f"Aktivitas     : {fmt_int(len(view.activities))} dari {fmt_int(len(ranking))} tampil "
+          f"(slider Aktivitas: {fmt_int(k)})")
+    print(f"Edge          : {fmt_int(len(view.edge_freq))} tampil dari {fmt_int(len(data.edge_freq))} "
+          f"(peta proyeksi); peta penuh {fmt_int(len(full.edge_freq))}")
+    print(f"Path          : {fmt_int(view.n_paths)} dari {fmt_int(data.n_paths)} path "
+          f"(termasuk edge start/end); peta penuh {fmt_int(full.n_paths)}")
+    print(f"Case          : {fmt_int(data.n_cases)}; tanpa aktivitas tampil "
+          f"{fmt_int(data.cases_without_visible)}")
+    print(f"Event         : {fmt_int(data.n_events_projected)} dari {fmt_int(data.n_events)} di proyeksi")
+    for name, ends in (("Start", view.start), ("End", view.end)):
+        items = sorted(ends.items(), key=lambda x: (-x[1], x[0]))
+        print(f"{name:<14}: {fmt_int(len(items))} aktivitas: "
+              + ", ".join(f"{a} {fmt_int(n)}" for a, n in items))
+    fmt = fmt_duration_auto if process_map.METRICS[metric][0] == "perf" else fmt_int
+    values = {e: process_map.metric_value(view, e, metric) for e in view.edge_freq}
+    top = sorted(values, key=lambda e: (-values[e], e))[:5]
+    print(f"5 edge teratas menurut {label}:" if top else "Tidak ada edge antar-aktivitas.")
+    for a, b in top:
+        print(f"  {a} → {b}: {fmt(values[(a, b)])}  (frekuensi {fmt_int(view.edge_freq[(a, b)])})")
+    print("Waktu hitung  : " + ", ".join(f"{n} {fmt_seconds(s, 3)}" for n, s in data.timings.items())
+          + f"; total {fmt_seconds(seconds, 2)}")
+    if not render_dir:
+        return
+    os.makedirs(render_dir, exist_ok=True)
+    dot = process_map.render_map_dot(view, metric)
+    stem = os.path.join(render_dir, process_map.default_map_filename(source, metric, activities_pct,
+                                                                     paths_pct, "dot"))[:-4]
+    with open(stem + ".dot", "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(dot)
+    print(f"  DOT  : {stem}.dot")
+    try:
+        t0 = time.perf_counter()
+        svg = render_dot(dot, "svg")
+    except RenderError as exc:
+        print("RENDER GAGAL  :", exc)
+        return
+    with open(stem + ".svg", "wb") as fh:
+        fh.write(svg)
+    print(f"  SVG  : {fmt_int(len(svg))} byte, render {fmt_seconds(time.perf_counter() - t0, 2)} -> {stem}.svg")
 
 
 def _print_values(vs: ValueStats, top: int, label: str) -> None:

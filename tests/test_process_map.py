@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import html
+import os
 import re
 import warnings
 
@@ -21,9 +22,12 @@ from analyzer.formatting import fmt_duration_auto, fmt_int
 from analyzer.loader import ACT_COL, CASE_COL
 from analyzer.mapping import auto_mapping, normalize
 from analyzer.petri_render import render_dot
+from scripts import inspect_log
 from tests.discovery_fixtures import H, T0, log_from_rows, log_from_traces, tied_order_log
 from tests.filter_fixtures import random_log
 from tests.synthetic_log import build_dataframe
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 @pytest.fixture(autouse=True)
@@ -318,3 +322,29 @@ def test_dot_single_activity(traces, metric):
     assert list(nodes) == ["a0"]
     assert {("start", "a0"), ("a0", "end")} <= set(edges)
     assert render_dot(dot, "svg").startswith(b"<?xml")
+
+
+# ==================================================================== inspect_log --map
+def test_default_map_filename():
+    assert pm.default_map_filename("sepsis_cases.xes.gz", "median", 0.5, 0.2, "svg") == \
+        "sepsis_cases_map_median_a50_p20.svg"
+    assert pm.default_map_filename(None, "frequency", 1.0, 1.0, "png") == "log_map_frequency_a100_p100.png"
+
+
+def test_inspect_log_map(tmp_path, capsys):
+    xes = os.path.join(REPO, "data", "synthetic_edge_cases.xes")
+    assert inspect_log.main([xes, "--map", "--map-metric", "median", "--map-activities", "50",
+                             "--render", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "Process Map: Durasi median (aktivitas 50%, path 100%)" in out
+    assert "path (termasuk edge start/end)" in out
+    assert "tanpa aktivitas tampil" in out
+    stem = "synthetic_edge_cases_map_median_a50_p100"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [stem + ".dot", stem + ".svg"]
+
+
+@pytest.mark.parametrize("argv", [["--map-paths", "50"], ["--map", "--map-activities", "101"],
+                                  ["--map", "--map-metric", "stdev"]])
+def test_inspect_log_map_bad_arguments(argv):
+    with pytest.raises(SystemExit):
+        inspect_log.main(["x.xes", *argv])

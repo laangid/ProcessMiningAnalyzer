@@ -17,6 +17,7 @@ Alur: compute_map(log aktif, k) -> MapData  (mahal; cache per (revision, k) di G
 from __future__ import annotations
 
 import math
+import os
 import time
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -105,6 +106,16 @@ class MapView:
     @property
     def n_paths(self) -> int:
         return len(self.edge_freq) + len(self.start) + len(self.end)
+
+
+def default_map_filename(log_filename: str | None, metric: str, activities_pct: float,
+                         paths_pct: float, ext: str) -> str:
+    """'sepsis_cases.xes.gz', 'median', 0.5, 0.2, 'svg' -> 'sepsis_cases_map_median_a50_p20.svg'."""
+    stem = os.path.basename(log_filename or "log")
+    for suffix in (".gz", ".xes"):
+        if stem.lower().endswith(suffix):
+            stem = stem[: -len(suffix)]
+    return f"{stem}_map_{metric}_a{activities_pct * 100:g}_p{paths_pct * 100:g}.{ext}"
 
 
 def _check_pct(pct: float) -> None:
