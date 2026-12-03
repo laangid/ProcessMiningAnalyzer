@@ -12,10 +12,16 @@ Yang diukur per algoritma:
 - viewer: Fit, zoom pertama (+), 100%, dan pan (geser scrollbar), masing-masing dengan
   repaint paksa (viewport().repaint(), sinkron).
 
+--evaluate (per algoritma, setelah discovery; klik "Evaluasi model" di tab Evaluation, batas --timeout):
+- waktu total evaluasi, waktu sampai nilai ke-4 tampil, jeda event loop selama evaluasi;
+- run kedua: klik "Hentikan evaluasi" saat metrik --stop-at berjalan (default: precision untuk
+  Alpha, soundness untuk Inductive), ukur dari klik sampai UI siap lagi.
+
 Pemakaian:
     python scripts/measure_gui.py <path.xes[.gz]> [--case KOL] [--activity KOL] [--timestamp KOL]
                                   [--resource KOL|none] [--filters FILE] [--alg alpha|inductive ...]
                                   [--cache FILE.pkl] [--size 1366x768]
+                                  [--evaluate [--timeout S] [--stop-at METRIK]]
 --alg     : boleh diulang; default alpha lalu inductive (urutan demo).
 --cache   : pickle (RawLog, NormalizedLog). Bila FILE ada -> dibaca (tanpa parse); bila belum ->
             parse lalu ditulis. Taruh di folder scratch DI LUAR repo dan hapus sendiri sesudahnya
@@ -26,6 +32,7 @@ Angka offscreen memakai raster software; di layar asli bisa sedikit berbeda.
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import os
 import pickle
 import statistics
@@ -46,6 +53,7 @@ from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from analyzer.discovery import ALGORITHMS  # noqa: E402
+from analyzer.evaluation import DISPLAY_ORDER  # noqa: E402
 from analyzer.filters import FilterError, load_stack  # noqa: E402
 from analyzer.formatting import fmt_int  # noqa: E402
 from analyzer.loader import LogValidationError, read_xes_raw  # noqa: E402
@@ -109,6 +117,62 @@ def timed_ms(fn, viewer) -> float:
     return (time.perf_counter() - t0) * 1000
 
 
+def measure_evaluation(app, w, alg: str, args, probe) -> None:
+    c, view = w.controller, w.evaluation_view
+    e = c.evaluation
+    w.tabs.setCurrentIndex(w.stack.indexOf(view))
+    view.spin_timeout.setValue(args.timeout)
+    done_at: dict = {}
+    t0 = 0.0
+
+    def record(key):
+        m = e.rows.get(key)
+        if m is not None and m.status in ("ok", "na"):
+            app.processEvents()                     # sel tabel sudah digambar
+            done_at.setdefault(key, time.perf_counter() - t0)
+
+    e.metric_changed.connect(record)
+    probe.start()
+    t0 = time.perf_counter()
+    view.btn_run.click()
+    wait_signal(c.busy_changed, lambda: not c.busy)
+    app.processEvents()
+    total = time.perf_counter() - t0
+    probe.stop()
+    e.metric_changed.disconnect(record)
+    for key, m in e.result.metrics.items():
+        value = m.label if key == "soundness" and m.label else (m.error if m.value is None else f"{m.value:.4f}")
+        secs = "-" if m.seconds is None else f"{m.seconds:.2f} s"
+        print(f"  {key:<14}: {value} ({secs}), tampil setelah {done_at.get(key, float('nan')):.1f} s")
+    fourth = sorted(done_at.values())[3] if len(done_at) >= 4 else float("nan")
+    print(f"Evaluasi      : total {total:.1f} s (batas {args.timeout} s); nilai ke-4 tampil setelah {fourth:.1f} s")
+    print(f"              : {probe.summary()}")
+    sizes = view.splitter.sizes()
+    print(f"Tata letak    : kolom {sizes[0]}/{sizes[1]} px, scroll kiri vertikal maks "
+          f"{view.scroll.verticalScrollBar().maximum()} px")
+
+    target = args.stop_at or ("precision" if alg == "alpha" else "soundness")
+    clicked: list = []
+
+    def stop_when_running(key):
+        if not clicked and key == target and e.rows[key].status == "running":
+            clicked.append(time.perf_counter())
+            view.btn_stop.click()
+
+    e.metric_changed.connect(stop_when_running)
+    view.btn_run.click()
+    wait_signal(c.busy_changed, lambda: not c.busy)
+    app.processEvents()
+    e.metric_changed.disconnect(stop_when_running)
+    if clicked:
+        print(f"Hentikan      : saat {target} berjalan; klik → UI siap {time.perf_counter() - clicked[0]:.2f} s, "
+              f"{sum(m.status == 'ok' for m in e.result.metrics.values())} nilai tetap tampil, "
+              f"proses anak tersisa {len(multiprocessing.active_children())}")
+    else:
+        print(f"Hentikan      : metrik {target} tidak sempat dihentikan")
+    w.tabs.setCurrentIndex(w.stack.indexOf(w.discovery_view))
+
+
 def load_log(args):
     if args.cache and os.path.exists(args.cache):
         t0 = time.perf_counter()
@@ -142,6 +206,9 @@ def main(argv=None) -> int:
     p.add_argument("--alg", action="append", choices=list(ALGORITHMS))
     p.add_argument("--cache", metavar="FILE.pkl")
     p.add_argument("--size", default="1366x768")
+    p.add_argument("--evaluate", action="store_true")
+    p.add_argument("--timeout", type=int, default=120)
+    p.add_argument("--stop-at", choices=list(DISPLAY_ORDER))
     args = p.parse_args(argv)
     algs = args.alg or ["alpha", "inductive"]
     width, height = (int(x) for x in args.size.lower().split("x"))
@@ -217,6 +284,8 @@ def main(argv=None) -> int:
         print(f"Viewer (ms)   : Fit {t_fit:.0f}, zoom pertama {t_zoom1:.0f}, zoom kedua {t_zoom2:.0f}, 100% {t_100:.0f}, "
               f"pan@100% rata-rata {statistics.mean(pans):.0f} / maks {max(pans):.0f}, zoom 200% {t_z200:.0f}")
         viewer.fit()
+        if args.evaluate:
+            measure_evaluation(app, w, alg, args, probe)
     w.close()
     return 0
 
