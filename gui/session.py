@@ -23,8 +23,11 @@ Satu model aktif (CLAUDE.md §2.7, §6 Discovery): `model` (DiscoveryResult atau
 `model_message` (teks status bila tidak ada model). Model dikosongkan di AWAL setiap run dan
 setiap kali log aktif berubah; hasil run dengan revision lama dibuang.
 
+Evaluasi model aktif ada di `controller.evaluation` (gui/evaluation_controller.py); token hasilnya
+memakai `revision` log aktif + `model_serial` (naik setiap kali model/status model diganti).
+
 Status sibuk (`busy`, `busy_kind`): satu pekerjaan berat sekaligus ("import", "mapping",
-"export", "apply", "discovery"). Selama sibuk, semua aksi yang mengubah log atau menulis file
+"export", "apply", "discovery", "evaluation"). Selama sibuk, semua aksi yang mengubah log atau menulis file
 (Buka file XES, Gunakan mapping, ekspor, Filter…) nonaktif (CLAUDE.md §6).
 """
 
@@ -43,6 +46,7 @@ from analyzer.petri_render import render_dot, render_model
 from analyzer.session import LogSession
 
 from . import worker
+from .evaluation_controller import EvaluationController
 
 CLOSING_MSG = "Menunggu proses selesai sebelum menutup…"
 MODEL_NONE = "Belum ada model. Jalankan Alpha Miner atau Inductive Miner pada log aktif."
@@ -101,7 +105,10 @@ class SessionController(QObject):
         self.model_png: bytes | None = None     # PNG fallback bila SVG tidak valid di QtSvg
         self.model_message: str = MODEL_NONE    # status bila tidak ada model (atau catatan run)
         self.model_failed: bool = False         # model_message berisi kegagalan run
+        self.model_serial: int = 0              # naik setiap model diganti/dikosongkan
         self.active_log_changed.connect(self._on_active_log_changed)
+        # dibuat setelah koneksi di atas: model dikosongkan dulu, baru token evaluasi diperiksa
+        self.evaluation = EvaluationController(self)
 
     @property
     def busy(self) -> bool:
@@ -226,6 +233,7 @@ class SessionController(QObject):
 
     def _set_model(self, model, message: str, png: bytes | None = None, failed: bool = False) -> None:
         self.model, self.model_png, self.model_message, self.model_failed = model, png, message, failed
+        self.model_serial += 1
         self.model_changed.emit()
 
     def _on_active_log_changed(self) -> None:
@@ -269,6 +277,13 @@ class SessionController(QObject):
                 self._set_model(None, f"Discovery {alg.label} gagal:\n{m}", failed=True)
 
         return self._start_job(f"Discovery {alg.label}…", job, done, error, "discovery")
+
+    def start_job(self, msg, job, done, error, kind) -> bool:
+        """Seperti run_job, tetapi `done`/`error` sendiri yang melepas status sibuk (_set_busy).
+        False bila sedang sibuk / aplikasi menunggu ditutup."""
+        if self.busy or self.closing:
+            return False
+        return self._start_job(msg, job, done, error, kind)
 
     def _start_job(self, msg, job, done, error, kind) -> bool:
         self._set_busy(True, msg, kind)
