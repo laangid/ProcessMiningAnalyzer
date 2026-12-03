@@ -137,8 +137,7 @@ class MapController(QObject):
         # buang peta revision lama SEKARANG, juga saat tab tidak tampil
         self.state = MapState("computing", "Menghitung peta…")
         self._update()
-        if not self.visible:
-            self.state_changed.emit()
+        self.state_changed.emit()       # status di atas bisa sama persis dengan hasil _update
 
     def _on_busy_changed(self, *_) -> None:
         if self._deferred and self.controller.busy_kind != DISCOVERY_KIND:

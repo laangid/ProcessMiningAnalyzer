@@ -54,6 +54,9 @@ class GraphViewer(QGraphicsView):
         self._note.setWordWrap(True)
         self._note.setStyleSheet("color:#7a4b00;background:#fff4d6;border:1px solid #e6c66e;padding:4px")
         self._note.hide()
+        self._banner = QLabel(self.viewport())      # status sementara di atas gambar
+        self._banner.setStyleSheet("color:#fff;background:#3f5f86;border-radius:4px;padding:5px 12px")
+        self._banner.hide()
         self.clear("")
 
     # ---------------------------------------------------------------- isi
@@ -64,6 +67,16 @@ class GraphViewer(QGraphicsView):
     @property
     def message(self) -> str:
         return self._msg.text() if self._msg.isVisible() or not self.has_content else ""
+
+    @property
+    def banner(self) -> str:
+        return "" if self._banner.isHidden() else self._banner.text()
+
+    def set_banner(self, text: str) -> None:
+        """Status kecil di atas gambar (mis. "Merender…"); "" atau tanpa gambar = sembunyi."""
+        self._banner.setText(text)
+        self._banner.setVisible(bool(text) and self.has_content)
+        self._layout_overlays()
 
     def _reset_scene(self) -> None:
         self.scene().clear()
@@ -180,6 +193,9 @@ class GraphViewer(QGraphicsView):
     def _layout_overlays(self) -> None:
         r = self.viewport().rect()
         self._msg.setGeometry(r.adjusted(24, 24, -24, -24))
+        if not self._banner.isHidden():
+            self._banner.adjustSize()
+            self._banner.move((r.width() - self._banner.width()) // 2, 8)
         if self._note.isVisible():
             self._note.setFixedWidth(max(100, r.width() - 16))
             self._note.adjustSize()

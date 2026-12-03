@@ -5,6 +5,7 @@ bisa diperiksa deterministik. Selesainya job ditunggu lewat kondisi, bukan sleep
 """
 
 import os
+import re
 import sys
 import time
 import warnings
@@ -275,3 +276,123 @@ def test_close_while_computing(app, raw, monkeypatch):
     assert w.isVisible()                                  # menunggu job, tanpa konfirmasi
     assert wait_for(app, lambda: not w.isVisible())
     assert asked == [] and worker.is_idle()
+
+
+# ==================================================================== view
+@pytest.fixture
+def win(app, raw, calls):
+    import gui.main_window as mw
+    from gui import worker
+    w = mw.MainWindow()
+    load(w.controller, raw)
+    w.resize(1366, 768)
+    w.show()
+    w.tabs.setCurrentIndex(mw.TABS.index("Map"))
+    yield w
+    assert wait_for(app, lambda: worker.is_idle() and not w.controller.busy)
+    w.close()
+
+
+def view_ready(app, w):
+    ready(app, w.map_ctl)
+    app.processEvents()
+    return w.map_view
+
+
+def test_view_defaults_and_summary(app, win):
+    v = view_ready(app, win)
+    assert (v.slider_activities.value(), v.spin_activities.value()) == (100, 100)
+    assert v.slider_paths.value() == v.spin_paths.value() == pm.DEFAULT_PATHS_PCT == 30
+    assert v.combo_metric.currentText() == "Frekuensi absolut" and v.combo_metric.currentData() == "frequency"
+    assert v.lbl_k.text() == "7 dari 7 aktivitas"
+    r = win.map_ctl.state.shown
+    text = v.lbl_summary.text()
+    assert "7 dari 7 aktivitas" in text
+    assert f"{r.view.n_paths} dari 18 path (peta proyeksi, termasuk start/end)" in text
+    assert "peta penuh" not in text and "tanpa aktivitas" not in text
+    s = win.controller.session.active
+    assert f"Log aktif: {s['case:concept:name'].nunique()} case · {len(s)} event" in text
+    assert re.search(r"Waktu: hitung \d+,\d{2} detik \u00b7 render \d+,\d{2} detik", text)   # desimal koma
+    assert v.viewer.has_content and v.viewer.banner == "" and v.lbl_status.isHidden()
+    for row, title in ((0, "Frekuensi"), (3, "Performa")):               # judul grup tidak bisa dipilih
+        item = v.combo_metric.model().item(row)
+        assert item.text() == title and not item.isEnabled()
+
+
+def test_view_activities_spin_debounced_and_clears_map(app, win, calls):
+    v = view_ready(app, win)
+    v.spin_activities.setValue(0)
+    assert v.slider_activities.value() == 0 and v.lbl_k.text() == "1 dari 7 aktivitas"
+    assert v.debounce.isActive() and win.map_ctl.activities_pct == 100 and calls["compute_map"] == 1
+    assert wait_for(app, lambda: win.map_ctl.activities_pct == 0)
+    v = view_ready(app, win)
+    text = v.lbl_summary.text()
+    assert "1 dari 7 aktivitas" in text and "7 case tanpa aktivitas tampil" in text
+    assert "3 dari 3 path" in text and "18 path di peta penuh" in text
+
+
+def test_view_slider_drag_computes_on_release(app, win, calls):
+    v = view_ready(app, win)
+    v.slider_activities.setSliderDown(True)
+    v.slider_activities.setValue(60)
+    v.slider_activities.setValue(0)
+    assert v.lbl_k.text() == "1 dari 7 aktivitas" and v.spin_activities.value() == 0
+    assert not v.debounce.isActive() and win.map_ctl.activities_pct == 100
+    v.slider_activities.setSliderDown(False)               # memancarkan sliderReleased
+    assert win.map_ctl.activities_pct == 0
+    assert win.map_ctl.state.kind == "computing" and not v.viewer.has_content
+    assert "Menghitung peta (1 dari 7 aktivitas)" in v.viewer.message and not v.lbl_status.isHidden()
+    assert v.lbl_summary.text() == ""
+    view_ready(app, win)
+    assert calls["compute_map"] == 2
+
+
+def test_view_paths_and_metric_keep_image_with_banner(app, win, calls):
+    v = view_ready(app, win)
+    v.slider_paths.setValue(100)
+    assert v.viewer.has_content and v.viewer.banner == "Merender peta…" and v.spin_paths.value() == 100
+    view_ready(app, win)
+    assert v.viewer.banner == "" and "18 dari 18 path" in v.lbl_summary.text()
+    v.combo_metric.setCurrentText("Durasi median")
+    assert v.viewer.banner == "Merender peta…"
+    view_ready(app, win)
+    assert win.map_ctl.state.shown.metric == "median" and calls["compute_map"] == 1
+
+
+def test_view_render_error_replaces_image(app, win, monkeypatch):
+    import gui.map_controller as mc
+    v = view_ready(app, win)
+
+    def broken(*_a, **_k):
+        raise RenderError("Graphviz 'dot' tidak ditemukan.")
+    monkeypatch.setattr(mc, "render_dot", broken)
+    v.slider_paths.setValue(100)
+    assert wait_for(app, lambda: win.map_ctl.state.kind == "error")
+    assert not v.viewer.has_content and "tidak ditemukan" in v.viewer.message
+    assert v.viewer.banner == "" and v.lbl_summary.text() == ""
+
+
+def test_view_apply_keeps_sliders(app, win):
+    v = view_ready(app, win)
+    v.slider_paths.setValue(70)
+    v.spin_activities.setValue(50)
+    assert wait_for(app, lambda: win.map_ctl.activities_pct == 50)
+    view_ready(app, win)
+    old = win.controller.session.revision
+    assert win.controller.apply_filters(
+        [AttributeFilter(mode="keep_selected", column=ACT_COL, values=("A_Create Application",))])
+    assert wait_for(app, lambda: win.controller.session.revision != old and win.map_ctl.state.kind == "ready")
+    app.processEvents()
+    assert (v.slider_activities.value(), v.slider_paths.value()) == (50, 70)
+    assert v.lbl_k.text() == "1 dari 1 aktivitas" and "1 dari 1 aktivitas" in v.lbl_summary.text()
+
+
+@pytest.mark.parametrize("size", [(1366, 768), (1920, 1080)])
+def test_view_fits_without_scroll(app, win, size):
+    v = view_ready(app, win)
+    win.resize(*size)
+    v.spin_activities.setValue(0)                      # ringkasan terpanjang
+    assert wait_for(app, lambda: win.map_ctl.activities_pct == 0)
+    view_ready(app, win)
+    assert win.height() <= size[1]
+    assert not v.scroll.verticalScrollBar().isVisible() and v.scroll.verticalScrollBar().maximum() == 0

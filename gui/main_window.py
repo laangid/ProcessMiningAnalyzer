@@ -39,14 +39,13 @@ from .filter_dialog import FilterDialog
 from .import_view import ImportView
 from .log_profile_store import LogProfileStore
 from .map_controller import MapController
-from .placeholder import PlaceholderPage
+from .map_view import MapView
 from .session import CLOSING_MSG, SessionController
 from .stats_controller import StatsController
 from .stats_view import StatsView
 from .value_picker import ValueCatalogStore
 
 APP_NAME = "ProcessMiningAnalyzer"
-NEXT_SESSION = "Bagian ini dikerjakan di sesi berikutnya."
 TABS = ["Import", "Map", "Statistics", "Cases", "Discovery", "Evaluation"]
 MODEL_FILE_FILTERS = {"png": "PNG (*.png)", "svg": "SVG (*.svg)", "pnml": "PNML (*.pnml)",
                       "json": "Ringkasan run JSON (*.json)"}
@@ -135,7 +134,10 @@ class MainWindow(QMainWindow):
         if name == "Evaluation":
             self.evaluation_view = EvaluationView(self.controller)
             return self.evaluation_view
-        return PlaceholderPage(name, NEXT_SESSION, self.controller)
+        if name == "Map":
+            self.map_view = MapView(self.map_ctl)
+            return self.map_view
+        raise ValueError(f"Tab tidak dikenal: {name}")
 
     # ================================================================ menu
     def _build_menu(self):
