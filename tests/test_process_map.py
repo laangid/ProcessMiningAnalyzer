@@ -166,13 +166,32 @@ def test_paths_equals_pm4py(name, pct):
     view = pm.apply_paths(data, pct)
     dfg, start, end, counts = dfg_filtering.filter_dfg_on_paths_percentage(
         dict(data.edge_freq), dict(data.start), dict(data.end), dict(data.node_freq), pct,
-        keep_all_activities=False)
+        keep_all_activities=True)
     assert (dict(view.edge_freq), dict(view.start), dict(view.end)) == (dfg, start, end)
     assert set(view.activities) == set(counts)
     assert set(view.edge_case_freq) == set(view.edge_perf) == set(dfg)
     assert set(view.node_freq) == set(view.node_case_freq) == set(counts)
     assert all(a in counts and b in counts for a, b in dfg)
     assert set(start) <= set(counts) and set(end) <= set(counts)
+
+
+@pytest.mark.parametrize("pct", [0.0, 0.2, 0.5, 1.0])
+@pytest.mark.parametrize("name", LOGS)
+def test_paths_keeps_all_activities(name, pct):
+    """Slider Path hanya membuang edge; tiap aktivitas tetap terhubung start → end."""
+    data = full_map(LOGS[name]())
+    view = pm.apply_paths(data, pct)
+    assert view.activities == data.activities
+    assert dict(view.node_freq) == dict(data.node_freq)
+    edges = list(view.edge_freq)
+    for seeds, step in ((view.start, edges), (view.end, [(b, a) for a, b in edges])):
+        seen = set(seeds)
+        while True:
+            new = {b for a, b in step if a in seen} - seen
+            if not new:
+                break
+            seen |= new
+        assert seen == set(data.activities)
 
 
 def test_paths_does_not_change_data():

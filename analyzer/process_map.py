@@ -35,6 +35,9 @@ from .loader import ACT_COL, CASE_COL
 
 PERF_KEYS = ("mean", "median", "max", "min", "sum")   # detik; "stdev" PM4Py tidak dipakai
 EMPTY_MAP_MESSAGE = "Log aktif tidak berisi case, jadi Process Map tidak dibuat."
+# Default slider Path di GUI, dalam persen bulat (bukan pecahan). Dipilih dari pengukuran D-2: Sepsis
+# 16/16 aktivitas, Fit ±0,56 di viewer ±1060×600; aturan: persen tertinggi di antara 10/20/30 yang lolos.
+DEFAULT_PATHS_PCT = 30
 
 # metrik -> (jenis, label tampilan); jenis "perf" memakai kunci PERF_KEYS
 METRICS = {
@@ -195,12 +198,13 @@ def compute_map(df: pd.DataFrame, k: int, *, revision: int | None = None,
 def apply_paths(data: MapData, pct: float) -> MapView:
     """Slider Path: filter_dfg_on_paths_percentage (dasar: frekuensi absolut), tanpa hitung ulang.
 
-    Aktivitas yang kehilangan semua edge boleh ikut hilang (perilaku PM4Py).
+    keep_all_activities=True: hanya edge yang dibuang; aktivitas ditentukan slider Aktivitas.
+    PM4Py menjaga setiap aktivitas tetap terhubung start → end.
     """
     _check_pct(pct)
     dfg, start, end, counts = dfg_filtering.filter_dfg_on_paths_percentage(
         dict(data.edge_freq), dict(data.start), dict(data.end), dict(data.node_freq), pct,
-        keep_all_activities=False)
+        keep_all_activities=True)
     activities = tuple(a for a in data.activities if a in counts)
     return MapView(
         data=data, paths_pct=pct, activities=activities,
