@@ -9,6 +9,8 @@ Alur: compute_map(log aktif, k) -> MapData  (mahal; cache per (revision, k) di G
   keep selected), lalu hitung ulang semua angka. Path yang melewati aktivitas tersembunyi
   digabung; durasi edge = waktu antar-aktivitas yang tampil.
 - Slider Path: PM4Py filter_dfg_on_paths_percentage atas DFG hasil proyeksi.
+- render_map_dot membuat DOT sendiri (bukan visualizer DFG PM4Py); gambar lewat
+  petri_render.render_dot.
 - Persen di modul ini berupa pecahan 0..1.
 """
 
@@ -27,10 +29,33 @@ from pm4py.algo.filtering.dfg import dfg_filtering
 
 from .discovery import EmptyLogError, pm4py_input
 from .filters import AttributeFilter
+from .formatting import fmt_duration_auto, fmt_int
 from .loader import ACT_COL, CASE_COL
 
 PERF_KEYS = ("mean", "median", "max", "min", "sum")   # detik; "stdev" PM4Py tidak dipakai
 EMPTY_MAP_MESSAGE = "Log aktif tidak berisi case, jadi Process Map tidak dibuat."
+
+# metrik -> (jenis, label tampilan); jenis "perf" memakai kunci PERF_KEYS
+METRICS = {
+    "frequency": ("freq", "Frekuensi absolut"),
+    "case": ("freq", "Frekuensi case"),
+    "mean": ("perf", "Durasi mean"),
+    "median": ("perf", "Durasi median"),
+    "total": ("perf", "Durasi total"),
+    "min": ("perf", "Durasi min"),
+    "max": ("perf", "Durasi max"),
+}
+_PERF_FIELD = {"mean": "mean", "median": "median", "total": "sum", "min": "min", "max": "max"}
+PERF_NOTE = "log satu timestamp per event → durasi aktivitas tidak tersedia"
+
+# 5 tingkat (skala log); teks selalu ada, warna hanya penguat
+NODE_FILLS = ("#E8F1FB", "#C3DAF3", "#8DB9E6", "#3F7FC1", "#1D4F87")
+WHITE_TEXT_FROM = 3
+PERF_EDGE_COLORS = ("#C9928C", "#D8736A", "#C9564D", "#A93A33", "#7E1F1A")
+FREQ_EDGE_COLOR = "#5B6B7F"
+ENDPOINT_COLOR = "#7A7A7A"
+PEN_MIN, PEN_MAX = 1.0, 6.0
+EDGE_LABEL_PAD = "   "           # jarak supaya garis tebal tidak menutupi angka pertama
 
 
 def _frozen(d: dict) -> Mapping:
@@ -174,3 +199,114 @@ def apply_paths(data: MapData, pct: float) -> MapView:
         edge_case_freq=_frozen({e: data.edge_case_freq[e] for e in dfg}),
         edge_perf=_frozen({e: data.edge_perf[e] for e in dfg}),
         start=_frozen(start), end=_frozen(end))
+
+
+# ==================================================================== DOT
+def metric_value(view: MapView, edge: tuple, metric: str):
+    """Nilai metrik untuk satu edge antar-aktivitas (frekuensi: int; performa: detik)."""
+    if metric == "frequency":
+        return view.edge_freq[edge]
+    if metric == "case":
+        return view.edge_case_freq[edge]
+    return view.edge_perf[edge][_PERF_FIELD[metric]]
+
+
+def _fraction(value: float, lo: float, hi: float) -> float:
+    """Posisi value di [lo, hi] pada skala log1p, 0..1; semua sama -> 0,5."""
+    a, b, x = (math.log1p(max(v, 0.0)) for v in (lo, hi, value))
+    return 0.5 if b <= a else min(max((x - a) / (b - a), 0.0), 1.0)
+
+
+def _level(frac: float) -> int:
+    return min(int(frac * len(NODE_FILLS)), len(NODE_FILLS) - 1)
+
+
+def _dot_str(lines, backslashes: int) -> str:
+    """Isi string DOT berkutip dari beberapa baris teks apa adanya.
+
+    Graphviz memproses backslash berbeda untuk label (perlu 2) dan tooltip (perlu 4) supaya
+    nama seperti 'a\\N' tampil persis; '&' ditulis '&amp;' agar '&lt;' tidak dibaca entity.
+    """
+    out = []
+    for text in lines:
+        for part in str(text).splitlines() or [""]:
+            part = "".join(c if c >= " " else " " for c in part)
+            part = part.replace("\\", "\\" * backslashes).replace("&", "&amp;").replace('"', '\\"')
+            out.append(part)
+    return "\\n".join(out)
+
+
+def _label(*lines) -> str:
+    return _dot_str(lines, 2)
+
+
+def _tip(*lines) -> str:
+    return _dot_str(lines, 4)
+
+
+def _edge_tooltip(view: MapView, edge: tuple) -> str:
+    perf = view.edge_perf[edge]
+    return _tip(f"{edge[0]} → {edge[1]}",
+                f"Frekuensi absolut: {fmt_int(view.edge_freq[edge])}",
+                f"Frekuensi case: {fmt_int(view.edge_case_freq[edge])}",
+                *(f"{METRICS[m][1]}: {fmt_duration_auto(perf[f])}" for m, f in _PERF_FIELD.items()))
+
+
+def render_map_dot(view: MapView, metric: str = "frequency") -> str:
+    """DOT peta untuk satu metrik. Deterministik: hanya struktur dan angka yang ditampilkan.
+
+    ID node: a<peringkat aktivitas>, 'start', 'end'. Layout atas ke bawah.
+    """
+    if metric not in METRICS:
+        raise ValueError(f"Metrik tidak dikenal: {metric!r}")
+    is_perf = METRICS[metric][0] == "perf"
+    rank = {a: i for i, a in enumerate(view.data.activities)}
+    node_values = view.node_case_freq if metric == "case" else view.node_freq
+    n_lo, n_hi = (min(node_values.values()), max(node_values.values())) if node_values else (0, 0)
+
+    lines = ["digraph process_map {",
+             '  graph [rankdir=TB, bgcolor="white", nodesep=0.35, ranksep=0.45, fontname="Arial", fontsize=11'
+             + (f', label="{_label(PERF_NOTE)}", labelloc=b' if is_perf else "") + "];",
+             '  node [shape=box, style="rounded,filled", fontname="Arial", fontsize=12, color="#4A5A70"];',
+             '  edge [fontname="Arial", fontsize=10, arrowsize=0.7];']
+    for name, text, ends in (("start", "Start", view.start), ("end", "End", view.end)):
+        tip = _tip(f"{text}: {fmt_int(sum(ends.values()))} case")
+        lines.append(f'  {name} [label="{text}", shape=circle, style="dashed", color="{ENDPOINT_COLOR}", '
+                     f'tooltip="{tip}"];')
+    for act in sorted(view.activities, key=rank.__getitem__):
+        value = node_values[act]
+        level = _level(_fraction(value, n_lo, n_hi))
+        font = "white" if level >= WHITE_TEXT_FROM else "black"
+        tip = [act, f"Frekuensi absolut: {fmt_int(view.node_freq[act])}",
+               f"Frekuensi case: {fmt_int(view.node_case_freq[act])}"]
+        if is_perf:
+            tip.append(PERF_NOTE)
+        lines.append(f'  a{rank[act]} [label="{_label(act, fmt_int(value))}", fillcolor="{NODE_FILLS[level]}", '
+                     f'fontcolor="{font}", tooltip="{_tip(*tip)}"];')
+
+    values = {e: metric_value(view, e, metric) for e in view.edge_freq}
+    # edge start/end ikut skala yang sama hanya pada metrik frekuensi (tidak punya durasi)
+    scale = list(values.values()) + ([] if is_perf else list(view.start.values()) + list(view.end.values()))
+    lo, hi = (min(scale), max(scale)) if scale else (0, 0)
+
+    for edge in sorted(values, key=lambda e: (rank[e[0]], rank[e[1]])):
+        frac = _fraction(values[edge], lo, hi)
+        color = PERF_EDGE_COLORS[_level(frac)] if is_perf else FREQ_EDGE_COLOR
+        text = fmt_duration_auto(values[edge]) if is_perf else fmt_int(values[edge])
+        tip = _edge_tooltip(view, edge)
+        lines.append(f'  a{rank[edge[0]]} -> a{rank[edge[1]]} [label="{_label(EDGE_LABEL_PAD + text)}", '
+                     f'penwidth={PEN_MIN + (PEN_MAX - PEN_MIN) * frac:.1f}, color="{color}", '
+                     f'tooltip="{tip}", labeltooltip="{tip}"];')
+
+    endpoint_edges = ([("start", f"a{rank[a]}", "Start", a, n) for a, n in
+                       sorted(view.start.items(), key=lambda x: rank[x[0]])]
+                      + [(f"a{rank[a]}", "end", a, "End", n) for a, n in
+                         sorted(view.end.items(), key=lambda x: rank[x[0]])])
+    for source, target, from_text, to_text, count in endpoint_edges:
+        width = PEN_MIN if is_perf else PEN_MIN + (PEN_MAX - PEN_MIN) * _fraction(count, lo, hi)
+        label = "" if is_perf else f'label="{_label(EDGE_LABEL_PAD + fmt_int(count))}", '
+        tip = _tip(f"{from_text} → {to_text}", f"{fmt_int(count)} case")
+        lines.append(f'  {source} -> {target} [{label}style=dashed, penwidth={width:.1f}, '
+                     f'color="{ENDPOINT_COLOR}", tooltip="{tip}", labeltooltip="{tip}"];')
+    lines.append("}")
+    return "\n".join(lines) + "\n"

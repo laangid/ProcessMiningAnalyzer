@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import html
+import re
 import warnings
 
 import pandas as pd
@@ -15,8 +17,10 @@ from pm4py.algo.filtering.dfg import dfg_filtering
 from analyzer import process_map as pm
 from analyzer.discovery import EmptyLogError, pm4py_input
 from analyzer.filters import AttributeFilter
+from analyzer.formatting import fmt_duration_auto, fmt_int
 from analyzer.loader import ACT_COL, CASE_COL
 from analyzer.mapping import auto_mapping, normalize
+from analyzer.petri_render import render_dot
 from tests.discovery_fixtures import H, T0, log_from_rows, log_from_traces, tied_order_log
 from tests.filter_fixtures import random_log
 from tests.synthetic_log import build_dataframe
@@ -225,3 +229,92 @@ def test_revision_and_timings():
     data = full_map(skip_log(), revision=7)
     assert data.revision == 7
     assert {"projection", "dfg", "performance", "node_freq", "node_case_freq", "edge_case_freq"} <= set(data.timings)
+
+
+# ==================================================================== DOT
+NODE_RE = re.compile(r'^  (a\d+) \[label="((?:[^"\\]|\\.)*)"', re.M)
+EDGE_RE = re.compile(r'^  (a\d+|start) -> (a\d+|end) \[(?:label="((?:[^"\\]|\\.)*)", )?', re.M)
+
+
+def parse_dot(dot: str):
+    nodes = {i: label.split("\\n") for i, label in NODE_RE.findall(dot)}
+    edges = {(s, t): label for s, t, label in EDGE_RE.findall(dot)}
+    return nodes, edges
+
+
+def svg_texts(dot: str) -> list:
+    svg = render_dot(dot, "svg").decode("utf-8")
+    return [html.unescape(t).replace("\xa0", " ") for t in re.findall(r"<text[^>]*>(.*?)</text>", svg)]
+
+
+def big_log() -> pd.DataFrame:
+    return log_from_traces({f"c{i}": "ab" for i in range(1200)} | {"x": "abc"})
+
+
+@pytest.mark.parametrize("metric", list(pm.METRICS))
+@pytest.mark.parametrize("name", ["synthetic", "random"])
+def test_dot_numbers_come_from_view(name, metric):
+    df = LOGS[name]()
+    view = pm.apply_paths(full_map(df), 0.6)
+    dot = pm.render_map_dot(view, metric)
+    nodes, edges = parse_dot(dot)
+    ids = {a: f"a{i}" for i, a in enumerate(view.data.activities)}
+    counts = view.node_case_freq if metric == "case" else view.node_freq
+    assert nodes == {ids[a]: [a, fmt_int(counts[a])] for a in view.activities}
+    is_perf = pm.METRICS[metric][0] == "perf"
+    fmt = fmt_duration_auto if is_perf else fmt_int
+    expected = {(ids[a], ids[b]): fmt(pm.metric_value(view, (a, b), metric)) for a, b in view.edge_freq}
+    expected |= {("start", ids[a]): "" if is_perf else fmt_int(n) for a, n in view.start.items()}
+    expected |= {(ids[a], "end"): "" if is_perf else fmt_int(n) for a, n in view.end.items()}
+    assert {k: v.strip() for k, v in edges.items()} == expected
+    assert (pm.PERF_NOTE in dot) == is_perf
+    assert "rankdir=TB" in dot
+    assert render_dot(dot, "svg").startswith(b"<?xml")
+
+
+def test_dot_metric_values_and_format():
+    view = pm.apply_paths(full_map(big_log()), 1.0)
+    assert 'label="   1.201"' in pm.render_map_dot(view, "frequency")
+    assert 'label="   1,0 jam"' in pm.render_map_dot(view, "mean")
+    skip = pm.apply_paths(pm.compute_map(skip_log(), 2), 1.0)
+    for metric, text in (("mean", "3,7 jam"), ("median", "3,0 jam"), ("total", "11,0 jam"),
+                         ("min", "3,0 jam"), ("max", "5,0 jam")):
+        assert f'a1 -> a0 [label="   {text}"' in pm.render_map_dot(skip, metric)
+    with pytest.raises(ValueError):
+        pm.render_map_dot(skip, "stdev")
+
+
+@pytest.mark.parametrize("metric", ["frequency", "median"])
+def test_dot_byte_identical_across_computations(metric):
+    first = pm.compute_map(synthetic_log(), 4, revision=1)
+    second = pm.compute_map(synthetic_log(), 4, revision=99)
+    assert first is not second
+    a = pm.render_map_dot(pm.apply_paths(first, 0.4), metric)
+    b = pm.render_map_dot(pm.apply_paths(second, 0.4), metric)
+    assert a.encode("utf-8") == b.encode("utf-8")
+
+
+def test_dot_escapes_strange_names():
+    names = ['say "hi"', "a<b>&c", "&lt;tag&gt;", "back\\Nslash\\", "x\\\\y {|}", "two\nlines"]
+    df = log_from_rows([("c1", n, T0 + i * H) for i, n in enumerate(names)])
+    dot = pm.render_map_dot(pm.apply_paths(full_map(df), 1.0), "frequency")
+    texts = svg_texts(dot)
+    for name in names:
+        for line in name.split("\n"):
+            assert line in texts
+    svg = render_dot(dot, "svg").decode("utf-8")
+    tips = [html.unescape(t).replace("\xa0", " ") for t in re.findall(r'xlink:title="(.*?)"', svg, re.S)]
+    for name in names:
+        first_line = name.split("\n")[0]
+        assert any(t.split("\n")[0] == first_line for t in tips), name
+
+
+@pytest.mark.parametrize("traces", [{"c1": "aab", "c2": "a"}, {"c1": "ab", "c2": "a"}])
+@pytest.mark.parametrize("metric", ["frequency", "mean"])
+def test_dot_single_activity(traces, metric):
+    view = pm.apply_paths(pm.compute_map(log_from_traces(traces), 1), 0.0)
+    dot = pm.render_map_dot(view, metric)
+    nodes, edges = parse_dot(dot)
+    assert list(nodes) == ["a0"]
+    assert {("start", "a0"), ("a0", "end")} <= set(edges)
+    assert render_dot(dot, "svg").startswith(b"<?xml")
