@@ -551,3 +551,28 @@ Headless pada kondisi yang sama: hitung BPIC17 10,3–11,3 s (D-1: 4,6–6,5 s).
 - README §4 Struktur folder belum menyebut modul Map (di luar scope; sesi E).
 
 **Langkah berikutnya:** sesi E.
+
+## Sesi E-1 — 2026-12-05
+**Scope:** brief E-1: kosmetik terminal, versi 2.0.0, dependency + uji instalasi bersih, README ditulis ulang, `docs/dokumentasi_teknis.md`, `docs/revisi_tahap1.md`, cek `docs/interpretasi.md`, (Bagian B) bukti eksperimen `docs/eksperimen/` + tag `tahap2-final`. Tanpa fitur baru.
+
+**Perubahan (Bagian A):**
+- `c06f69e`: `CLAUDE.md` sesi E + draft `docs/interpretasi.md`, `docs/revisi_tahap1.md` (apa adanya dari pemilik repo).
+- `analyzer/discovery.py`: hash WL lewat `wl_graph_hash` yang membungkam **hanya** `UserWarning` networkx "The hashes produced for directed graphs changed…" di sekitar panggilan hash (nilai sama; test tanda tangan lama tidak diubah).
+- `main.py`: `PM4PY_SHOW_PROGRESS_BAR=False` dipasang sebelum import lain (sebelum PM4Py ter-import) → progress bar parse XES tidak muncul di terminal saat Import. Mekanisme D48 di `evaluation.py` tetap. `scripts/inspect_log.py` tidak diubah (masih menampilkan progress bar; alat pengembang, di luar brief).
+- `analyzer.__version__ = "2.0.0"`; dua assert `2.0.0.dev0` di `tests/test_gui_close.py` diperbarui. `tests/test_terminal_quiet.py` (baru, 3 test).
+- `requirements.txt` dipin (pm4py 2.7.23.15, PySide6 6.12.0, pandas 3.1.1, numpy 2.5.5, networkx 3.7, pytest 9.2.0); `requirements-lock.txt` dari venv bersih (32 baris, komentar Windows + Python 3.12.0).
+- README ditulis ulang (9 bagian brief; alur demo Tahap 1, pemetaan soal → fungsi lama, dan definisi Tahap 1 yang usang dihapus; isi §3b lama dipertahankan sebagai §4). `docs/dokumentasi_teknis.md` (baru). `docs/revisi_tahap1.md`: ketiga bagian [ISI CLAUDE CODE] diisi, catatan kerangka di atas diganti satu kalimat sumber.
+- `docs/interpretasi.md`: angka & struktur dicek, tidak ada yang berbeda (lihat bawah); tidak diubah.
+
+**Hasil test:** `python -m pytest -q` → **764 passed** (761 lama + 3 baru).
+
+**Uji instalasi bersih** (`git clone` lokal `8568add` ke `%TEMP%\pma_clean`, venv Python 3.12.0 baru): `pip install -r requirements.txt` **210 s**, tanpa error; `pytest -q` → 764 passed (223 s); `inspect_log.py data/synthetic_edge_cases.xes --discover inductive --evaluate` → **Sound**, 1,0000 / 0,7925 / 0,4823 / 0,6800; `measure_gui.py` log sintetis offscreen → Alpha & IM tampil, exit 0. Folder scratch dihapus.
+
+**Hasil di data asli (cek `interpretasi.md`, `inspect_log.py --evaluate --timeout 120`):** Sepsis 1.050 case / 15.214 event / 846 varian. Alpha: 6 place, 16 transition (16 + 0), 34 arc, 6 tanpa arc masuk / 2 tanpa keluar, `start: 1` → `end: 1`; Not Sound, 0,2659 / 0,4426 / 0,9132 / 0,4783. IM: 39 place, 50 transition (16 + 34), 116 arc, `source: 1` → `sink: 1`; soundness N/A (timeout 120 s), 1,0000 / 0,2576 / 0,9025 / 0,6224 (precision 17,3 s). Semua sama dengan `interpretasi.md`.
+Subset 500 (Case subset N = 500, skrip scratch dengan modul yang sama): 500 case / 7.090 event; Alpha Not Sound (`Input is ok.` → `Petri Net is a not a worflow net.`), 0,2113 / 0,3543 / 0,8706 / 0,5111; IM 41 place / 51 transition / 120 arc, soundness N/A (timeout 120 s), 1,0000 / 0,2819 / 0,8851 / 0,6216. Detail fitness log penuh: Alpha rata-rata trace 0,2940, 0% trace fit; IM 100%. Semua sama dengan `interpretasi.md`; placeholder soundness IM subset dibiarkan sampai run final.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Menu "Tentang" di brief bernama **Help → About** di aplikasi; instruksi run final memakai nama di layar.
+- Bagian B (bukti eksperimen, `hasil_metrik.md`, tag) menunggu file run final dari pemilik repo.
+
+**Langkah berikutnya:** run final GUI oleh pemilik repo → Bagian B (E-1 lanjutan).
