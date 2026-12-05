@@ -1,4 +1,12 @@
-pm4py>=2.7.11
-pandas>=2.0
-PySide6>=6.6
-pytest>=7.0
+# ProcessMiningAnalyzer 2.0.0: dependency yang di-import langsung oleh aplikasi, skrip, dan test.
+# - Python 3.12 (terverifikasi 3.12.0, Windows).
+# - Graphviz adalah program sistem, BUKAN paket pip: pasang terpisah dan pastikan `dot -V` jalan
+#   (folder bin Graphviz ada di PATH). Dibutuhkan untuk render Petri net dan Process Map.
+# - pytest hanya untuk menjalankan test (python -m pytest).
+# - Bila instalasi dari file ini gagal, pakai requirements-lock.txt (versi persis semua paket).
+pm4py==2.7.23.15
+PySide6==6.12.0
+pandas==3.1.1
+numpy==2.5.5
+networkx==3.7
+pytest==9.2.0

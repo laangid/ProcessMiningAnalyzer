@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import warnings
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Callable
@@ -30,6 +31,7 @@ from .loader import ACT_COL, CASE_COL, TIME_COL
 
 PM4PY_COLS = (CASE_COL, ACT_COL, TIME_COL)
 WL_ITERATIONS = 8
+WL_WARNING_RE = r"The hashes produced for directed graphs changed"
 EMPTY_MARKING_TEXT = "(kosong)"
 
 
@@ -158,14 +160,22 @@ def net_graph(net, im, fm) -> nx.DiGraph:
     return g
 
 
+def wl_graph_hash(net, im, fm) -> str:
+    """Hash Weisfeiler-Lehman graf net. Hanya peringatan networkx >= 3.5 tentang perubahan hash
+    graf berarah yang dibungkam (kosmetik terminal); nilainya tidak berubah."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=WL_WARNING_RE, category=UserWarning)
+        return nx.weisfeiler_lehman_graph_hash(net_graph(net, im, fm), node_attr="wl", edge_attr="w",
+                                               iterations=WL_ITERATIONS)
+
+
 def structure_signature(net, im, fm) -> StructureSignature:
     labels = tuple(sorted(str(t.label) for t in net.transitions if t.label is not None))
     return StructureSignature(
         places=len(net.places), transitions=len(net.transitions), arcs=len(net.arcs), labels=labels,
         silent=sum(1 for t in net.transitions if t.label is None),
         im_tokens=tuple(sorted(int(n) for n in im.values())), fm_tokens=tuple(sorted(int(n) for n in fm.values())),
-        wl_hash=nx.weisfeiler_lehman_graph_hash(net_graph(net, im, fm), node_attr="wl", edge_attr="w",
-                                                iterations=WL_ITERATIONS),
+        wl_hash=wl_graph_hash(net, im, fm),
     )
 
 

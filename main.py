@@ -4,8 +4,13 @@ Jalankan: python main.py
 """
 
 import os
-import sys
-import warnings
+
+# Progress bar tqdm PM4Py (mis. "parsing log, completed traces") hanya tampilan terminal: matikan
+# sedini mungkin, sebelum PM4Py ter-import pertama kali. Diwarisi juga oleh proses anak evaluasi.
+os.environ["PM4PY_SHOW_PROGRESS_BAR"] = "False"
+
+import sys  # noqa: E402
+import warnings  # noqa: E402
 
 warnings.filterwarnings("ignore", category=UserWarning, module="pm4py")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

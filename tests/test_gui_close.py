@@ -199,7 +199,7 @@ def test_export_model_four_formats_from_menu_and_button(app, win, monkeypatch, t
     assert (tmp_path / asked[0]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert b"<svg" in (tmp_path / asked[1]).read_bytes()
     d = read_run_summary(str(tmp_path / asked[3]))
-    assert d["app"]["version"] == analyzer.__version__ == "2.0.0.dev0"
+    assert d["app"]["version"] == analyzer.__version__ == "2.0.0"
     assert d["model"]["places"] == model.record.counts.places == 14
     assert [b[0] for b in win.boxes] == ["information"] * 4
     assert win._export_dir == str(tmp_path)
@@ -301,4 +301,4 @@ def test_about_shows_dev_version(app, win, monkeypatch):
     seen = []
     monkeypatch.setattr(mw.QMessageBox, "about", lambda _p, _t, text: seen.append(text))
     win.show_about()
-    assert analyzer.__version__ == "2.0.0.dev0" and "2.0.0.dev0" in seen[0]
+    assert analyzer.__version__ == "2.0.0" and "2.0.0" in seen[0]
