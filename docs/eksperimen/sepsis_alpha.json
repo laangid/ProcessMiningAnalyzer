@@ -1,0 +1,175 @@
+{
+  "schema": "ProcessMiningAnalyzer.run_summary",
+  "version": 1,
+  "app": {
+    "name": "ProcessMiningAnalyzer",
+    "version": "2.0.0"
+  },
+  "environment": {
+    "python": "3.12.0",
+    "pm4py": "2.7.23.15",
+    "graphviz": "16.1.2"
+  },
+  "run": {
+    "started_at_utc": "2026-12-05T06:11:27.707Z",
+    "algorithm": "alpha",
+    "algorithm_label": "Alpha Miner",
+    "pm4py_function": "pm4py.discover_petri_net_alpha",
+    "parameters": {}
+  },
+  "log": {
+    "source": "sepsis_cases.xes.gz",
+    "cases": 1050,
+    "events": 15214,
+    "revision": 1,
+    "filter_stack": {
+      "schema": "ProcessMiningAnalyzer.filter_stack",
+      "version": 1,
+      "filters": []
+    }
+  },
+  "timing_seconds": {
+    "preparation": 0.00108739995630458,
+    "discovery": 0.024140800000168383,
+    "render": 0.6432195999659598
+  },
+  "model": {
+    "places": 6,
+    "transitions": 16,
+    "labeled_transitions": 16,
+    "silent_transitions": 0,
+    "arcs": 34,
+    "transitions_without_input_arc": 6,
+    "transitions_without_output_arc": 2,
+    "initial_marking": "start: 1",
+    "final_marking": "end: 1",
+    "signature": {
+      "places": 6,
+      "transitions": 16,
+      "arcs": 34,
+      "labels": [
+        "Admission IC",
+        "Admission NC",
+        "CRP",
+        "ER Registration",
+        "ER Sepsis Triage",
+        "ER Triage",
+        "IV Antibiotics",
+        "IV Liquid",
+        "LacticAcid",
+        "Leucocytes",
+        "Release A",
+        "Release B",
+        "Release C",
+        "Release D",
+        "Release E",
+        "Return ER"
+      ],
+      "silent_transitions": 0,
+      "initial_marking_tokens": [
+        1
+      ],
+      "final_marking_tokens": [
+        1
+      ],
+      "wl_hash": "7d15aa9bec82a29d540cc2233fa133ec"
+    }
+  },
+  "render": {
+    "status": "ok",
+    "error": null
+  },
+  "evaluation": {
+    "started_at": "2026-12-05T06:12:31.428Z",
+    "finished_at": "2026-12-05T06:12:38.467Z",
+    "total_wall_seconds": 7.037316300033126,
+    "settings": {
+      "timeout_seconds_per_metric": 120,
+      "execution_order": [
+        "simplicity",
+        "fitness",
+        "generalization",
+        "precision",
+        "soundness"
+      ],
+      "pm4py_progress_bar": false
+    },
+    "complete": true,
+    "stopped_by_user": false,
+    "metrics": {
+      "soundness": {
+        "function": "pm4py.check_soundness",
+        "status": "ok",
+        "value": false,
+        "label": "Not Sound",
+        "details": null,
+        "diagnostics": [
+          "Input is ok.",
+          "Petri Net is a not a worflow net."
+        ],
+        "warnings": [
+          {
+            "category": "DeprecatedWarning",
+            "message": "check_soundness is deprecated as of 2.3.0 and will be removed in 3.0.0. this method will be removed in a future release."
+          }
+        ],
+        "seconds": 0.0012999000027775764,
+        "error": null,
+        "error_kind": null
+      },
+      "fitness": {
+        "function": "pm4py.fitness_token_based_replay",
+        "status": "ok",
+        "value": 0.26588961197193384,
+        "label": null,
+        "details": {
+          "perc_fit_traces": 0.0,
+          "average_trace_fitness": 0.2940004314960977,
+          "log_fitness": 0.26588961197193384,
+          "percentage_of_fitting_traces": 0.0
+        },
+        "diagnostics": null,
+        "warnings": [],
+        "seconds": 0.792774899979122,
+        "error": null,
+        "error_kind": null
+      },
+      "precision": {
+        "function": "pm4py.precision_token_based_replay",
+        "status": "ok",
+        "value": 0.4426422388436003,
+        "label": null,
+        "details": null,
+        "diagnostics": null,
+        "warnings": [],
+        "seconds": 2.153407000005245,
+        "error": null,
+        "error_kind": null
+      },
+      "generalization": {
+        "function": "pm4py.generalization_tbr",
+        "status": "ok",
+        "value": 0.9131789227698267,
+        "label": null,
+        "details": null,
+        "diagnostics": null,
+        "warnings": [],
+        "seconds": 0.8655989000108093,
+        "error": null,
+        "error_kind": null
+      },
+      "simplicity": {
+        "function": "pm4py.simplicity_petri_net",
+        "status": "ok",
+        "value": 0.4782608695652174,
+        "label": null,
+        "details": null,
+        "diagnostics": null,
+        "warnings": [],
+        "seconds": 7.569999434053898e-05,
+        "error": null,
+        "error_kind": null
+      }
+    }
+  }
+}

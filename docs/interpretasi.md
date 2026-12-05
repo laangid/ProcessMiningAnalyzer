@@ -62,13 +62,13 @@ Sesuai protokol (subset berbasis case bila eksperimen penuh tidak selesai, ident
 
 | Dimensi | Alpha | Inductive Miner |
 |---|---|---|
-| Soundness | Not Sound | [diisi dari JSON run final] |
+| Soundness | Not Sound | **N/A**: melebihi batas waktu 120 detik |
 | Fitness | 0,2113 | 1,0000 |
 | Precision | 0,3543 | 0,2819 |
 | Generalization | 0,8706 | 0,8851 |
 | Simplicity | 0,5111 | 0,6216 |
 
-Polanya sama dengan log penuh. Generalization turun sedikit pada kedua model karena log lebih kecil, sesuai sifat rumusnya. [Kalimat soundness IM subset diisi setelah run final.]
+Polanya sama dengan log penuh. Generalization turun sedikit pada kedua model karena log lebih kecil, sesuai sifat rumusnya. Soundness model IM subset (41 place, 51 transition termasuk 35 silent) juga tidak selesai dalam 120 detik, sehingga tetap N/A: memperkecil log tidak membantu karena yang mahal adalah analisis ruang state net, bukan ukuran log. Angka subset berasal dari `scripts/inspect_log.py` (lihat [`hasil_metrik.md`](eksperimen/hasil_metrik.md) bagian 4).
 
 ## 7. Ancaman validitas
 

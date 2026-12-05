@@ -571,8 +571,16 @@ Headless pada kondisi yang sama: hitung BPIC17 10,3–11,3 s (D-1: 4,6–6,5 s).
 **Hasil di data asli (cek `interpretasi.md`, `inspect_log.py --evaluate --timeout 120`):** Sepsis 1.050 case / 15.214 event / 846 varian. Alpha: 6 place, 16 transition (16 + 0), 34 arc, 6 tanpa arc masuk / 2 tanpa keluar, `start: 1` → `end: 1`; Not Sound, 0,2659 / 0,4426 / 0,9132 / 0,4783. IM: 39 place, 50 transition (16 + 34), 116 arc, `source: 1` → `sink: 1`; soundness N/A (timeout 120 s), 1,0000 / 0,2576 / 0,9025 / 0,6224 (precision 17,3 s). Semua sama dengan `interpretasi.md`.
 Subset 500 (Case subset N = 500, skrip scratch dengan modul yang sama): 500 case / 7.090 event; Alpha Not Sound (`Input is ok.` → `Petri Net is a not a worflow net.`), 0,2113 / 0,3543 / 0,8706 / 0,5111; IM 41 place / 51 transition / 120 arc, soundness N/A (timeout 120 s), 1,0000 / 0,2819 / 0,8851 / 0,6216. Detail fitness log penuh: Alpha rata-rata trace 0,2940, 0% trace fit; IM 100%. Semua sama dengan `interpretasi.md`; placeholder soundness IM subset dibiarkan sampai run final.
 
-**Kendala / keputusan yang perlu didiskusikan:**
-- Menu "Tentang" di brief bernama **Help → About** di aplikasi; instruksi run final memakai nama di layar.
-- Bagian B (bukti eksperimen, `hasil_metrik.md`, tag) menunggu file run final dari pemilik repo.
+**Perubahan (Bagian B, setelah run final GUI):**
+- `docs/eksperimen/`: `sepsis_alpha.json/.svg`, `sepsis_inductive.json/.svg` (disalin dari folder run final pemilik repo, hanya ganti nama; JSON byte-identik). Validasi: `app.version` 2.0.0, PM4Py 2.7.23.15, `evaluation.complete = true`, `stopped_by_user = false`, tanpa path lokal (JSON & SVG). Nilai kelima metrik identik dengan `inspect_log.py` (Bagian A).
+- **Beda dari brief (keputusan pemilik repo):** run final versi singkat, hanya Sepsis penuh Alpha & IM (JSON + SVG), tanpa stopwatch. Subset 500 (Alpha & IM) dan IM sintetis tidak diekspor dari GUI; angkanya dari `inspect_log.py` (subset lewat `--filters` file sementara di luar repo, sudah dihapus) dan ditulis terbuka sebagai "sumber = inspect_log" di `hasil_metrik.md`. Waktu "nilai ke-4 tampil" diganti jumlah `seconds` keempat metrik dari JSON (±23,3 s).
+- `docs/eksperimen/hasil_metrik.md` (baru): sumber angka, konfigurasi bersama (mesin: i5-1235U, RAM 16 GB; kondisi daya tidak dicatat), per run (struktur, marking, 5 metrik + waktu, detail fitness, diagnostik), catatan waktu.
+- `docs/interpretasi.md`: hanya placeholder subset IM diisi (Soundness N/A timeout + satu kalimat). Angka lain sudah sama dengan JSON.
 
-**Langkah berikutnya:** run final GUI oleh pemilik repo → Bagian B (E-1 lanjutan).
+**Hasil di data asli (Bagian B):** GUI Sepsis penuh: Alpha evaluasi 7,0 s dinding; IM 146,4 s dinding (precision 21,30 s di GUI vs 17,29 s headless). Subset 500 via `inspect_log`: Alpha 7 place / 16 transition / 34 arc, Not Sound, 0,2113 / 0,3543 / 0,8706 / 0,5111; IM 41 / 51 (16 + 35) / 120, N/A timeout, 1,0000 / 0,2819 / 0,8851 / 0,6216. Sintetis IM: Sound, 1,0000 / 0,7925 / 0,4823 / 0,6800.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Menu "Tentang" di brief bernama **Help → About** di aplikasi.
+- Bukti subset 500 dan sintetis tidak berupa JSON GUI (lihat di atas); bila dibutuhkan untuk laporan, bisa diekspor dari GUI kapan saja (perubahan dokumen saja, boleh setelah freeze).
+
+**Langkah berikutnya:** tag `tahap2-final` dibuat di akhir sesi ini; setelahnya freeze kode (CLAUDE.md §5.9).
