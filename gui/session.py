@@ -49,7 +49,7 @@ from . import worker
 from .evaluation_controller import EvaluationController
 
 CLOSING_MSG = "Menunggu proses selesai sebelum menutup…"
-MODEL_NONE = "Belum ada model. Jalankan Alpha Miner atau Inductive Miner pada log aktif."
+MODEL_NONE = "Belum ada model. Jalankan Alpha, Heuristics, atau Inductive Miner pada log aktif."
 MODEL_CLEARED = ("Model dihapus karena log aktif berubah (filter diterapkan atau log baru dimuat). "
                  "Jalankan ulang discovery.")
 MODEL_DISCARDED = "Hasil discovery dibuang karena log aktif berubah selama run. Jalankan ulang discovery."

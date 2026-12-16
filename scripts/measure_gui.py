@@ -23,7 +23,7 @@ slider Path dan ganti metrik sampai render selesai, masing-masing dengan jeda ev
 
 Pemakaian:
     python scripts/measure_gui.py <path.xes[.gz]> [--case KOL] [--activity KOL] [--timestamp KOL]
-                                  [--resource KOL|none] [--filters FILE] [--alg alpha|inductive ...]
+                                  [--resource KOL|none] [--filters FILE] [--alg alpha|heuristics|inductive ...]
                                   [--cache FILE.pkl] [--size 1366x768]
                                   [--evaluate [--timeout S] [--stop-at METRIK]] [--map]
 --alg     : boleh diulang; default alpha lalu inductive (urutan demo).

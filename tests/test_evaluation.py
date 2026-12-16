@@ -90,7 +90,7 @@ def test_read_float_na(raw, kind):
 
 
 # ==================================================================== nilai vs PM4Py langsung
-@pytest.mark.parametrize("algorithm", ["alpha", "inductive"])
+@pytest.mark.parametrize("algorithm", ["alpha", "heuristics", "inductive"])
 def test_values_identical_to_pm4py(log, algorithm):
     before = log.copy(deep=True)
     model = discover(log, algorithm)

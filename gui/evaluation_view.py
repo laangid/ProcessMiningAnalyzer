@@ -24,7 +24,7 @@ from .evaluation_controller import summary_text
 from .graph_viewer import GraphViewer
 from .session import SessionController
 
-NO_MODEL_TEXT = "Belum ada model. Jalankan Alpha Miner atau Inductive Miner di tab Discovery."
+NO_MODEL_TEXT = "Belum ada model. Jalankan Alpha, Heuristics, atau Inductive Miner di tab Discovery."
 ZERO_CASE_TEXT = "Log aktif berisi 0 case; evaluasi tidak bisa dijalankan. Ubah filter stack (Filter…)."
 STOPS_AT_FIRST = "PM4Py berhenti pada pemeriksaan pertama yang gagal."
 APP_LABEL = "dari aplikasi, bukan PM4Py"

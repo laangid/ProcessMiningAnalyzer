@@ -17,9 +17,10 @@ from analyzer.loader import ACT_COL, CASE_COL, TIME_COL
 from tests.discovery_fixtures import log_from_rows, log_from_traces, parallel_bc_log, tied_order_log, T0, H
 from tests.filter_fixtures import fixture_log, random_log
 
-ALGOS = ("alpha", "inductive")
+ALGOS = ("alpha", "heuristics", "inductive")
 DIRECT = {
     "alpha": lambda log: pm4py.discover_petri_net_alpha(log),
+    "heuristics": lambda log: pm4py.discover_petri_net_heuristics(log),
     "inductive": lambda log: pm4py.discover_petri_net_inductive(log, noise_threshold=0.0),
 }
 
@@ -166,7 +167,7 @@ def test_single_case_or_single_activity(algorithm, traces):
 
 def test_unknown_algorithm_and_missing_column():
     with pytest.raises(ValueError, match="tidak dikenal"):
-        discover(parallel_bc_log(), "heuristics")
+        discover(parallel_bc_log(), "split")
     with pytest.raises(ValueError, match="time:timestamp"):
         pm4py_input(parallel_bc_log().drop(columns=[TIME_COL]))
 
@@ -229,3 +230,23 @@ def test_signature_non_ascii_and_tau_label():
         sig = discover(log_from_rows(rows), algorithm).record.signature
         assert "Prüfung é" in sig.labels and "tau" in sig.labels
         assert len(sig.wl_hash) == 32
+
+
+def test_heuristics_params_text_reads_pm4py_defaults():
+    r = discover(parallel_bc_log(), "heuristics")
+    assert r.record.parameters == {}
+    defaults = ALGORITHMS["heuristics"].pm4py_defaults()
+    assert set(defaults) == {"dependency_threshold", "and_threshold", "loop_two_threshold"}
+    assert r.record.params_text() == "default (" + ", ".join(f"{k} = {v}" for k, v in defaults.items()) + ")"
+    assert ALGORITHMS["alpha"].params_text() == "default"
+
+
+def test_heuristics_params_text_when_signature_unreadable(monkeypatch):
+    import analyzer.discovery as disc
+
+    def boom(_obj):
+        raise ValueError("signature tidak terbaca")
+
+    monkeypatch.setattr(disc.inspect, "signature", boom)
+    assert ALGORITHMS["heuristics"].pm4py_defaults() == {}
+    assert ALGORITHMS["heuristics"].params_text() == "default"

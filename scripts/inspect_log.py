@@ -9,7 +9,7 @@ Pemakaian:
                                   [--timestamp KOL] [--resource KOL]
                                   [--filters FILE] [--stats] [--export DIR]
                                   [--export-xes FILE]
-                                  [--discover {alpha,inductive} ...] [--render DIR]
+                                  [--discover {alpha,heuristics,inductive} ...] [--render DIR]
                                   [--evaluate [--timeout S]]
                                   [--map [--map-metric M] [--map-activities P]
                                    [--map-paths P] [--render DIR]]
@@ -102,7 +102,7 @@ def main(argv=None) -> int:
     p.add_argument("--export", metavar="DIR", help="tulis ketiga CSV ke folder DIR")
     p.add_argument("--export-xes", metavar="FILE", help="tulis log aktif ke FILE .xes / .xes.gz")
     p.add_argument("--discover", action="append", choices=list(ALGORITHMS), metavar="ALG",
-                   help="jalankan discovery atas log aktif (alpha / inductive; boleh diulang)")
+                   help="jalankan discovery atas log aktif (alpha / heuristics / inductive; boleh diulang)")
     p.add_argument("--render", metavar="DIR", help="dengan --discover: tulis SVG, PNG, PNML, JSON; dengan --map: SVG + DOT")
     p.add_argument("--map", action="store_true", help="Process Map log aktif")
     p.add_argument("--map-metric", choices=list(process_map.METRICS), default=argparse.SUPPRESS)

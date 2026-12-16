@@ -1,4 +1,4 @@
-"""Halaman Discovery: Alpha Miner & Inductive Miner atas log aktif + viewer Petri net.
+"""Halaman Discovery: Alpha, Heuristics, Inductive Miner atas log aktif + viewer Petri net.
 
 Dua kolom (splitter): kiri satu area scroll berisi
     Log aktif → dua tombol discovery + parameter (read-only) → keterangan nonaktif →
@@ -167,13 +167,13 @@ class DiscoveryView(QWidget):
             p.setMinimumWidth(40)
             p.setStyleSheet("color:#555")
             p.setToolTip(f"Parameter {alg.function} (read-only)")
-            grid.addWidget(b, row, 0)
-            grid.addWidget(p, row, 1)
+            grid.addWidget(b, 2 * row, 0)
+            grid.addWidget(p, 2 * row + 1, 0)
             self.run_buttons[key], self.param_labels[key] = b, p
         self.lbl_disabled = QLabel()
         self.lbl_disabled.setWordWrap(True)
         self.lbl_disabled.setStyleSheet("color:#8a5a00")
-        grid.addWidget(self.lbl_disabled, len(ALGORITHMS), 0, 1, 2)
+        grid.addWidget(self.lbl_disabled, 2 * len(ALGORITHMS), 0)
         ll.addWidget(g_run)
 
         g_info = QGroupBox("Model")

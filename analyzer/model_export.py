@@ -18,6 +18,7 @@ import platform
 
 import pm4py
 
+from .discovery import get_algorithm
 from .evaluation import DISPLAY_ORDER
 from . import __version__ as APP_VERSION
 from .petri_render import PNG_DPI, RenderError, graphviz_version, render_dot
@@ -122,7 +123,7 @@ def run_summary(result, environment: dict | None = None, evaluation=None) -> dic
     env = dict(environment) if environment is not None else environment_info()
     env["pm4py"] = rec.pm4py_version            # versi yang benar-benar dipakai saat discovery
     c = rec.counts
-    return {
+    summary = {
         "schema": SCHEMA, "version": SCHEMA_VERSION,
         "app": {"name": APP_NAME, "version": APP_VERSION},
         "environment": env,
@@ -142,6 +143,10 @@ def run_summary(result, environment: dict | None = None, evaluation=None) -> dic
         "render": {"status": "ok" if result.svg else "failed", "error": result.render_error},
         "evaluation": None if evaluation is None else evaluation.to_dict(),
     }
+    defaults = get_algorithm(rec.algorithm).pm4py_defaults()
+    if defaults:
+        summary["run"]["pm4py_defaults"] = defaults
+    return summary
 
 
 def run_summary_json(result, environment: dict | None = None, evaluation=None) -> str:

@@ -1,4 +1,4 @@
-"""Process discovery (Alpha Miner & Inductive Miner) atas log aktif, tanpa GUI.
+"""Process discovery (Alpha, Heuristics, Inductive Miner) atas log aktif, tanpa GUI.
 
 - pm4py_input(df)   : proyeksi 3 kolom standar log aktif untuk fungsi PM4Py. Beberapa fungsi
                       PM4Py menambah kolom ke DataFrame yang dioper (mis. discover_petri_net_alpha
@@ -14,6 +14,7 @@ Hasil (net, im, fm) dipakai apa adanya: tanpa reduksi atau "perbaikan" model.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import time
@@ -58,6 +59,10 @@ def _alpha(log: pd.DataFrame):
     return pm4py.discover_petri_net_alpha(log)
 
 
+def _heuristics(log: pd.DataFrame):
+    return pm4py.discover_petri_net_heuristics(log)
+
+
 def _inductive(log: pd.DataFrame):
     return pm4py.discover_petri_net_inductive(log, noise_threshold=0.0)
 
@@ -69,15 +74,31 @@ class Algorithm:
     function: str              # nama fungsi PM4Py yang dipanggil
     parameters: dict           # parameter yang ditulis eksplisit (kosong = semua default)
     run: Callable = field(repr=False, compare=False)
+    report_defaults: bool = False   # tampilkan nilai default numerik PM4Py di teks parameter
+
+    def pm4py_defaults(self) -> dict:
+        """Parameter bernilai default float, dibaca dari signature PM4Py; {} bila tidak terbaca."""
+        if not self.report_defaults:
+            return {}
+        try:
+            signature = inspect.signature(getattr(pm4py, self.function.rsplit(".", 1)[-1]))
+            return {n: p.default for n, p in signature.parameters.items() if isinstance(p.default, float)}
+        except Exception:   # hanya keterangan tampilan: gagal membaca tidak boleh menggagalkan run
+            return {}
 
     def params_text(self) -> str:
         if not self.parameters:
-            return "default"
+            defaults = self.pm4py_defaults()
+            if not defaults:
+                return "default"
+            return "default (" + ", ".join(f"{k} = {v}" for k, v in defaults.items()) + ")"
         return ", ".join(f"{k} = {v}" for k, v in self.parameters.items())
 
 
 ALGORITHMS = {
     "alpha": Algorithm("alpha", "Alpha Miner", "pm4py.discover_petri_net_alpha", {}, _alpha),
+    "heuristics": Algorithm("heuristics", "Heuristics Miner", "pm4py.discover_petri_net_heuristics",
+                            {}, _heuristics, report_defaults=True),
     "inductive": Algorithm("inductive", "Inductive Miner", "pm4py.discover_petri_net_inductive",
                            {"noise_threshold": 0.0}, _inductive),
 }
@@ -226,7 +247,7 @@ class DiscoveryResult:
 
 def discover(df: pd.DataFrame, algorithm: str, *, source_name: str | None = None, filters=(),
              revision: int | None = None) -> DiscoveryResult:
-    """Jalankan discovery `algorithm` ('alpha' / 'inductive') atas log aktif `df`.
+    """Jalankan discovery `algorithm` ('alpha' / 'heuristics' / 'inductive') atas log aktif `df`.
 
     Log aktif tidak diubah (PM4Py menerima pm4py_input(df)). 0 case -> EmptyLogError,
     PM4Py tidak dipanggil.
