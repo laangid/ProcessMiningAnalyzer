@@ -17,6 +17,10 @@ Yang diukur per algoritma:
 - run kedua: klik "Hentikan evaluasi" saat metrik --stop-at berjalan (default: precision untuk
   Alpha, soundness untuk Inductive), ukur dari klik sampai UI siap lagi.
 
+--eventlog (menggantikan pengukuran discovery): tab Event log. Waktu sampai tabel tampil, memori
+proses (working set), sort beberapa kolom (naik/turun) sampai urutan tampil, scroll, dengan jeda
+event loop.
+
 --map (menggantikan pengukuran discovery): tab Map. Waktu sampai peta pertama tampil (setelah job
 statistik selesai), slider Aktivitas 100 -> 50 (dihitung saat dilepas) sampai peta baru tampil,
 slider Path dan ganti metrik sampai render selesai, masing-masing dengan jeda event loop.
@@ -25,7 +29,7 @@ Pemakaian:
     python scripts/measure_gui.py <path.xes[.gz]> [--case KOL] [--activity KOL] [--timestamp KOL]
                                   [--resource KOL|none] [--filters FILE] [--alg alpha|heuristics|inductive ...]
                                   [--cache FILE.pkl] [--size 1366x768]
-                                  [--evaluate [--timeout S] [--stop-at METRIK]] [--map]
+                                  [--evaluate [--timeout S] [--stop-at METRIK]] [--map] [--eventlog]
 --alg     : boleh diulang; default alpha lalu inductive (urutan demo).
 --cache   : pickle (RawLog, NormalizedLog). Bila FILE ada -> dibaca (tanpa parse); bila belum ->
             parse lalu ditulis. Taruh di folder scratch DI LUAR repo dan hapus sendiri sesudahnya
@@ -217,6 +221,87 @@ def measure_map(app, w, probe) -> int:
     return 0 if ok else 1
 
 
+def process_memory_mb() -> tuple:
+    """(working set, puncak working set) proses ini dalam MB (Windows; lain OS -> (None, None))."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+        pmc = PMC()
+        pmc.cb = ctypes.sizeof(PMC)
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        fn = k32.K32GetProcessMemoryInfo
+        fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+        fn.restype = wintypes.BOOL
+        if not fn(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
+            return None, None
+        return pmc.WorkingSetSize / 2**20, pmc.PeakWorkingSetSize / 2**20
+    except (AttributeError, OSError):
+        return None, None
+
+
+def measure_event_log(app, w, probe) -> int:
+    """Tab Event log: bangun tabel (lazy, background), sort beberapa kolom, scroll ke bawah."""
+    from PySide6.QtCore import Qt
+
+    from gui import worker
+
+    v = w.event_log_view
+    if not worker.is_idle():                     # statistik log tidak ikut terukur
+        wait_signal(worker.tracker.idle, worker.is_idle)
+    mem0, _ = process_memory_mb()
+    probe.start()
+    t0 = time.perf_counter()
+    w.tabs.setCurrentIndex(w.stack.indexOf(v))
+    wait_signal(v.state_changed, lambda: v.ready or bool(v.message()) and v.message() != "Menyiapkan tabel…")
+    app.processEvents()
+    v.table.viewport().repaint()
+    wall = time.perf_counter() - t0
+    probe.stop()
+    mem1, peak = process_memory_mb()
+    print()
+    print("== Event log: buka tab ==")
+    if not v.ready:
+        print("Tabel tidak tampil:", v.message())
+        return 1
+    d = v.model.data_
+    print(f"Tabel         : {fmt_int(d.n_events)} baris, {len(d.columns)} kolom, {fmt_int(d.n_cases)} case")
+    print(f"Waktu         : klik→tampil {wall:.2f} s; bangun data (worker) {d.build_s:.2f} s")
+    if mem0 is not None:
+        print(f"Memori        : working set {mem0:.0f} MB → {mem1:.0f} MB (+{mem1 - mem0:.0f} MB), puncak {peak:.0f} MB")
+    print(probe.summary())
+    cols = [k for k, _h, _kind in d.columns]
+    picks = [1, 3, 2, len(cols) - 1]             # case ID, timestamp, activity, kolom atribut terakhir
+    for col in dict.fromkeys(picks):
+        for order in (Qt.AscendingOrder, Qt.DescendingOrder):
+            probe.start()
+            t0 = time.perf_counter()
+            v.table.sortByColumn(col, order)
+            wait_signal(v.state_changed, lambda: not v.sorting)
+            app.processEvents()
+            v.table.viewport().repaint()
+            wall = time.perf_counter() - t0
+            probe.stop()
+            arah = "naik" if order == Qt.AscendingOrder else "turun"
+            print(f"Sort {d.columns[col][1]} ({arah}): klik→tampil {wall:.2f} s; {probe.summary()}")
+    probe.start()
+    t0 = time.perf_counter()
+    v.table.scrollToBottom()
+    v.table.viewport().repaint()
+    v.table.scrollToTop()
+    v.table.viewport().repaint()
+    probe.stop()
+    print(f"Scroll bawah + atas (repaint): {(time.perf_counter() - t0) * 1000:.0f} ms")
+    return 0
+
+
 def load_log(args):
     if args.cache and os.path.exists(args.cache):
         t0 = time.perf_counter()
@@ -254,6 +339,7 @@ def main(argv=None) -> int:
     p.add_argument("--timeout", type=int, default=120)
     p.add_argument("--stop-at", choices=list(DISPLAY_ORDER))
     p.add_argument("--map", action="store_true")
+    p.add_argument("--eventlog", action="store_true")
     args = p.parse_args(argv)
     algs = args.alg or ["alpha", "inductive"]
     width, height = (int(x) for x in args.size.lower().split("x"))
@@ -285,6 +371,11 @@ def main(argv=None) -> int:
     st = c.session.filter_status()
     print(f"Log aktif     : {raw.filename}, {fmt_int(st.active_cases)} case, {fmt_int(st.active_events)} event, "
           f"{len(c.session.filters)} filter; jendela {width}×{height}")
+
+    if args.eventlog:
+        code = measure_event_log(app, w, LoopProbe())
+        w.close()
+        return code
 
     if args.map:
         code = measure_map(app, w, LoopProbe())

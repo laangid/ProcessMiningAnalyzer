@@ -1,6 +1,6 @@
 """Jendela utama ProcessMiningAnalyzer: kerangka navigasi ala Disco.
 
-Tab bar:   Import · Map · Statistics · Cases · Discovery · Evaluation · Perbandingan
+Tab bar:   Import · Map · Statistics · Cases · Event log · Discovery · Evaluation · Perbandingan
 Bar filter: selalu tampil di bawah tab bar (isi filter stack + ringkasan log aktif).
 Status bar: indikator sibuk + teks status + waktu berjalan.
 
@@ -33,6 +33,7 @@ from analyzer.xes_export import default_xes_filename, export_xes
 
 from . import worker
 from .cases_view import CasesView
+from .event_log_view import EventLogView
 from .discovery_view import DiscoveryView
 from .evaluation_controller import BUSY_KIND
 from .comparison_view import ComparisonView
@@ -49,7 +50,7 @@ from .stats_view import StatsView
 from .value_picker import ValueCatalogStore
 
 APP_NAME = "ProcessMiningAnalyzer"
-TABS = ["Import", "Map", "Statistics", "Cases", "Discovery", "Evaluation", "Perbandingan"]
+TABS = ["Import", "Map", "Statistics", "Cases", "Event log", "Discovery", "Evaluation", "Perbandingan"]
 MODEL_FILE_FILTERS = {"png": "PNG (*.png)", "svg": "SVG (*.svg)", "pnml": "PNML (*.pnml)",
                       "json": "Ringkasan run JSON (*.json)"}
 MODEL_MENU_ORDER = ("png", "svg", "pnml", "json")
@@ -92,6 +93,7 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
         self.tabs.currentChanged.connect(self.stack.setCurrentIndex)
         self.tabs.currentChanged.connect(lambda i: self.map_ctl.set_visible(TABS[i] == "Map"))
+        self.tabs.currentChanged.connect(lambda i: self.event_log_view.set_visible(TABS[i] == "Event log"))
 
         central = QWidget()
         lay = QVBoxLayout(central)
@@ -130,6 +132,10 @@ class MainWindow(QMainWindow):
             self.cases_view = CasesView(self.stats)
             self.cases_view.export_requested.connect(self.export_csv)
             return self.cases_view
+        if name == "Event log":
+            self.event_log_view = EventLogView(self.controller)
+            self.event_log_view.export_requested.connect(self.export_csv)
+            return self.event_log_view
         if name == "Discovery":
             self.discovery_view = DiscoveryView(self.controller)
             self.discovery_view.export_requested.connect(self.export_model)
