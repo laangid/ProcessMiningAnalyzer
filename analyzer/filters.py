@@ -1152,3 +1152,195 @@ class PerformanceFilter(LogFilter):
     def from_params(cls, mode, params):
         lo, hi = _range_param(params, cls.TITLE, integer=(mode == "events"))
         return cls(mode=mode, min=lo, max=hi)
+
+
+# ================================================================ Attribute rentang
+def _convert_uniques(uniq: list) -> tuple:
+    """Nilai unik (tanpa kosong) -> (float array, mask tidak-numerik). Boolean/datetime = tidak numerik."""
+    bad = np.fromiter((isinstance(v, (bool, np.bool_, pd.Timestamp, _dt.date)) for v in uniq), dtype=bool,
+                      count=len(uniq))
+    conv = np.full(len(uniq), np.nan)
+    ok_idx = np.flatnonzero(~bad)
+    if len(ok_idx):
+        vals = pd.Series([uniq[i] for i in ok_idx], dtype=object)
+        conv[ok_idx] = pd.to_numeric(vals, errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+    bad |= ~np.isfinite(conv)
+    conv[bad] = np.nan
+    return conv, bad
+
+
+def numeric_series(s: pd.Series) -> tuple:
+    """(nilai float per baris dengan NaN untuk kosong, jumlah nilai tidak-kosong yang TIDAK numerik,
+    contoh nilai non-numerik atau None).
+
+    Kolom bertipe string/object dikonversi lewat nilai unik (pd.factorize + pd.to_numeric
+    errors="coerce"), jadi murah untuk log besar. Boolean dan datetime dianggap tidak numerik.
+    """
+    n = len(s)
+    if pd.api.types.is_bool_dtype(s) or pd.api.types.is_datetime64_any_dtype(s):
+        filled = ~s.isna().to_numpy(dtype=bool)
+        return np.full(n, np.nan), int(filled.sum()), (s[filled].iloc[0] if filled.any() else None)
+    if pd.api.types.is_numeric_dtype(s):
+        x = s.to_numpy(dtype=float, na_value=np.nan)
+        inf = np.isinf(x)
+        if inf.any():
+            return np.where(inf, np.nan, x), int(inf.sum()), float(x[inf][0])
+        return x, 0, None
+    empty = empty_mask(s).to_numpy(dtype=bool)
+    codes, uniq = pd.factorize(s.where(~empty), use_na_sentinel=True)
+    conv, bad = _convert_uniques(list(uniq))
+    has = codes >= 0
+    safe = np.where(has, codes, 0)
+    x = np.where(has, conv[safe], np.nan) if len(conv) else np.full(n, np.nan)
+    n_bad = int((has & bad[safe]).sum()) if len(bad) else 0
+    sample = uniq[int(np.flatnonzero(bad)[0])] if bad.any() else None
+    return x.astype(float), n_bad, sample
+
+
+def _quick_reject(s: pd.Series, probe: int = 200) -> bool:
+    """True bila kolom string/object PASTI tidak numerik (cek beberapa nilai pertama yang tidak kosong)."""
+    if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s):
+        return False
+    if pd.api.types.is_bool_dtype(s) or pd.api.types.is_datetime64_any_dtype(s):
+        return True
+    head = s.dropna().head(probe * 5)
+    head = head[~empty_mask(head)].head(probe)
+    if not len(head):
+        return False
+    _conv, bad = _convert_uniques(list(pd.unique(head)))
+    return bool(bad.any())
+
+
+def numeric_column_ranges(df: pd.DataFrame) -> dict:
+    """{kolom: (min, max, semua_bulat)} untuk kolom yang bisa dipakai filter Attribute rentang:
+    selain case ID & timestamp, bukan boolean/datetime, punya >= 1 nilai tidak-kosong, dan SEMUA
+    nilai tidak-kosongnya bisa dikonversi ke angka (termasuk string berisi angka)."""
+    out = {}
+    for c in user_columns(df):
+        if c in (CASE_COL, TIME_COL):
+            continue
+        if _quick_reject(df[c]):
+            continue
+        x, n_bad, _ = numeric_series(df[c])
+        if n_bad:
+            continue
+        ok = x[~np.isnan(x)]
+        if not len(ok):
+            continue
+        out[c] = (float(ok.min()), float(ok.max()), bool(np.all(ok == np.round(ok))))
+    return out
+
+
+def number_text(v) -> str:
+    return "tanpa batas" if v is None else fmt_value(v)
+
+
+@register
+@dataclass(frozen=True)
+class AttributeRangeFilter(LogFilter):
+    """Attribute rentang: syarat = nilai NUMERIK kolom dalam [min, max] inklusif (None = tanpa batas
+    di sisi itu; minimal satu batas). Kolom string berisi angka dikonversi (pd.to_numeric);
+    perbandingan float. Nilai kosong dianggap di luar rentang (dilaporkan di notes()).
+
+    keep_selected [level event]: hanya event bernilai dalam rentang; case tanpa event tersisa hilang.
+    mandatory     [level case] : case utuh bila punya >= 1 event bernilai dalam rentang.
+    forbidden     [level case] : case dibuang bila punya >= 1 event bernilai dalam rentang.
+    Pandas/NumPy: PM4Py tidak punya filter rentang numerik untuk kolom string berisi angka.
+    """
+    TYPE: ClassVar[str] = "attribute_range"
+    TITLE: ClassVar[str] = "Attribute rentang"
+    MODES: ClassVar[dict] = {"keep_selected": "keep selected", "mandatory": "mandatory", "forbidden": "forbidden"}
+    EVENT_MODES: ClassVar[tuple] = ("keep_selected",)
+
+    column: str = ""
+    min: float | int | None = None
+    max: float | int | None = None
+
+    def describe(self) -> str:
+        return (f"Attribute rentang {self.mode_label} · {self.column} ∈ "
+                f"[{number_text(self.min)}; {number_text(self.max)}]")
+
+    def problems(self, df):
+        out = super().problems(df)
+        col = column_problem(df, self.column)
+        if not col and self.column == CASE_COL:
+            col = [f"Kolom '{self.column}' adalah case ID; tidak bisa dipakai filter rentang."]
+        if not col:
+            _x, n_bad, sample = numeric_series(df[self.column])
+            if n_bad:
+                col = [f"Kolom '{self.column}' tidak numerik: {fmt_int(n_bad)} nilai tidak bisa dikonversi ke angka "
+                       f"(mis. {sample!r})."]
+        out += col
+        bounds_ok = True
+        for name, v in (("Minimum", self.min), ("Maksimum", self.max)):
+            if v is None:
+                continue
+            if not _is_number(v):
+                out.append(f"{name} harus angka.")
+                bounds_ok = False
+            elif not math.isfinite(float(v)):
+                out.append(f"{name} harus berhingga (centang 'tanpa batas' untuk tanpa batas).")
+                bounds_ok = False
+        if self.min is None and self.max is None:
+            out.append("Minimal satu batas (minimum atau maksimum) harus diisi.")
+        elif bounds_ok and self.min is not None and self.max is not None and self.min > self.max:
+            out.append("Minimum lebih besar dari maksimum.")
+        return out
+
+    def in_range(self, df) -> tuple:
+        """(nilai float per baris, mask baris dalam rentang). NaN (kosong) selalu False."""
+        x, _n_bad, _ = numeric_series(df[self.column])
+        with np.errstate(invalid="ignore"):
+            m = ~np.isnan(x)
+            if self.min is not None:
+                m &= x >= float(self.min)
+            if self.max is not None:
+                m &= x <= float(self.max)
+        return x, m
+
+    def notes(self, df):
+        if not len(df) or self.problems(df):
+            return []
+        x, m = self.in_range(df)
+        out = []
+        empty = np.isnan(x)
+        if empty.any():
+            codes = case_codes(df)
+            n_cases = int(codes.max()) + 1
+            has_value = cases_with(codes, ~empty, n_cases)
+            n_case_empty = int((~has_value).sum())
+            msg = (f"{fmt_int(int(empty.sum()))} event bernilai kosong pada {self.column} "
+                   f"(dianggap di luar rentang)")
+            if n_case_empty:
+                msg += f"; {fmt_int(n_case_empty)} case tanpa nilai sama sekali"
+            out.append(msg + ".")
+        ok = x[~empty]
+        if len(ok) and not m.any():
+            out.append(f"Tidak ada nilai di rentang; rentang {self.column} di log input filter ini: "
+                       f"{fmt_value(float(ok.min()))} – {fmt_value(float(ok.max()))}.")
+        return out
+
+    def apply(self, df):
+        if not len(df):
+            return df
+        _x, m = self.in_range(df)
+        if self.mode == "keep_selected":
+            return df[m]
+        codes = case_codes(df)
+        hit = cases_with(codes, m, int(codes.max()) + 1)
+        return df[rows_of_cases(codes, hit if self.mode == "mandatory" else ~hit)]
+
+    def params(self):
+        return {"column": self.column, "min": self.min, "max": self.max}
+
+    @classmethod
+    def from_params(cls, mode, params):
+        where = cls.TITLE
+        _check_keys(params, {"column", "min", "max"}, where=where)
+        if not isinstance(params["column"], str):
+            raise FilterError(f"{where}: 'column' harus string.")
+        for k in ("min", "max"):
+            v = params[k]
+            if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                raise FilterError(f"{where}: '{k}' harus angka atau null.")
+        return cls(mode=mode, column=params["column"], min=params["min"], max=params["max"])
