@@ -1,4 +1,4 @@
-"""Dialog "Filter…": merakit filter stack ala Disco (Attribute, Endpoints, Follower, Timeframe,
+"""Dialog "Filter…": merakit filter stack ala Disco (Attribute, Attribute rentang, Endpoints, Follower, Timeframe,
 Variation, Performance, Case subset).
 
 Tata letak:
@@ -34,16 +34,17 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDateTimeEdit
                                QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
                                QPushButton, QRadioButton, QSpinBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from analyzer.filters import (AttributeFilter, CaseSubsetFilter, EndpointsFilter, FollowerFilter, PerformanceFilter,
-                              TimeframeFilter, VariationFilter, filterable_columns, stack_problems, ts_text)
-from analyzer.formatting import fmt_dec, fmt_int
+from analyzer.filters import (AttributeFilter, AttributeRangeFilter, CaseSubsetFilter, EndpointsFilter, FollowerFilter, PerformanceFilter,
+                              TimeframeFilter, VariationFilter, filterable_columns, numeric_column_ranges,
+                              stack_problems, ts_text)
+from analyzer.formatting import fmt_dec, fmt_int, fmt_value
 from analyzer.loader import ACT_COL, CASE_COL
 
 from .log_profile_store import LogProfileStore
 from .value_picker import ValueCatalogStore, ValuePicker
 
 NOTES_DEBOUNCE_MS = 300
-FILTER_TYPES = [("attribute", "Attribute"), ("endpoints", "Endpoints"), ("follower", "Follower"),
+FILTER_TYPES = [("attribute", "Attribute"), ("attribute_range", "Attribute rentang"), ("endpoints", "Endpoints"), ("follower", "Follower"),
                 ("timeframe", "Timeframe"), ("variation", "Variation"), ("performance", "Performance"),
                 ("case_subset", "Case subset")]
 
@@ -649,12 +650,188 @@ class CaseSubsetEditor(ProfileEditor):
         return CaseSubsetFilter(mode="first_by_start", n=self.spin_n.value())
 
 
+NUMERIC_PENDING = "Menghitung kolom numerik…"
+RANGE_DECIMALS_FLOAT = 4          # desimal spinbox untuk kolom yang tidak semuanya bulat
+MAX_RANGE_DECIMALS = 10
+
+
+def needed_decimals(v) -> int:
+    """Jumlah desimal yang dibutuhkan agar angka v tampil tanpa pembulatan (maks MAX_RANGE_DECIMALS)."""
+    if v is None or float(v).is_integer():
+        return 0
+    text = np.format_float_positional(float(v), trim="-")
+    return min(len(text.split(".")[1]) if "." in text else 0, MAX_RANGE_DECIMALS)
+
+
+def spin_limit(*values) -> float:
+    """Batas spinbox ±L yang mencakup semua nilai (min/max log, batas filter), minimal MAX_DOUBLE_SPIN."""
+    big = max([abs(float(v)) for v in values if v is not None] + [0.0])
+    return max(MAX_DOUBLE_SPIN, big * 10)
+
+
+class AttributeRangeEditor(FilterEditor):
+    """Kolom numerik (dari numeric_column_ranges atas log ternormalisasi, background + cache),
+    mode + level, Min/Max dengan centang "Tanpa batas", info rentang log. Desimal & range spinbox
+    mengikuti kolom (kolom bulat -> 0 desimal) dan batas filter yang dimuat, supaya angka tidak
+    terpotong diam-diam."""
+
+    def __init__(self, numeric, df, parent=None):
+        super().__init__(numeric, df, parent)
+        self.numeric = numeric
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("<b>Attribute rentang</b>"))
+        form = QFormLayout()
+        self.cb_column = QComboBox()
+        self.cb_column.setMinimumWidth(260)
+        form.addRow("Kolom:", self.cb_column)
+        mode_box = QWidget()
+        ml = QHBoxLayout(mode_box)
+        ml.setContentsMargins(0, 0, 0, 0)
+        self.mode_group = QButtonGroup(self)
+        self.mode_buttons = {}
+        for mode, label in AttributeRangeFilter.MODES.items():
+            level = AttributeRangeFilter(mode=mode).level_label
+            rb = QRadioButton(f"{label[:1].upper()}{label[1:]} {level}")
+            self.mode_group.addButton(rb)
+            self.mode_buttons[mode] = rb
+            ml.addWidget(rb)
+        ml.addStretch(1)
+        form.addRow("Mode:", mode_box)
+        self.spins, self.chks, rows = {}, {}, {}
+        for key in ("min", "max"):
+            sb = QDoubleSpinBox()
+            sb.setGroupSeparatorShown(True)
+            sb.setMinimumWidth(200)
+            chk = QCheckBox("Tanpa batas")
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.addWidget(sb)
+            rl.addWidget(chk)
+            rl.addStretch(1)
+            self.spins[key], self.chks[key], rows[key] = sb, chk, row
+            sb.valueChanged.connect(self._emit)
+            chk.toggled.connect(lambda on, s=sb: (s.setEnabled(not on), self._emit()))
+        form.addRow("Minimum:", rows["min"])
+        form.addRow("Maksimum:", rows["max"])
+        lay.addLayout(form)
+        self.lbl_info = _hint(NUMERIC_PENDING)
+        lay.addWidget(self.lbl_info)
+        lay.addWidget(_hint("Syarat: nilai numerik kolom dalam rentang [min, max] (inklusif; salah satu batas "
+                            "boleh tanpa batas). Kolom berisi angka sebagai teks dikonversi ke angka. Nilai "
+                            "kosong dianggap di luar rentang. Keep selected [level event]: hanya event dalam "
+                            "rentang yang dipertahankan. Mandatory [level case]: case utuh bila punya ≥ 1 event "
+                            "dalam rentang. Forbidden [level case]: case dibuang bila punya ≥ 1 event dalam "
+                            "rentang. Daftar kolom & rentang dihitung dari log sebelum filter apa pun."))
+        lay.addStretch(1)
+        self.cb_column.currentIndexChanged.connect(self._on_column)
+        self.mode_group.buttonToggled.connect(lambda _b, on: on and self._emit())
+        if numeric is not None:
+            numeric.ready.connect(self._on_ready)
+            numeric.failed.connect(lambda msg: self.lbl_info.setText(f"Kolom numerik gagal dihitung: {msg}"))
+
+    # ---- info kolom
+    def ranges(self) -> dict | None:
+        return self.numeric.get() if self.numeric is not None else None
+
+    def column(self) -> str:
+        return self.cb_column.currentData() or ""
+
+    def _fill_columns(self, current: str) -> None:
+        was = self._loading
+        self._loading = True
+        self.cb_column.clear()
+        self.cb_column.addItem("(pilih kolom)", "")
+        for c in (self.ranges() or {}):
+            self.cb_column.addItem(c, c)
+        if current and self.cb_column.findData(current) < 0:
+            self.cb_column.addItem(current, current)     # tidak numerik/tidak ada: problems() menjelaskan
+        self.cb_column.setCurrentIndex(max(self.cb_column.findData(current), 0))
+        self._loading = was
+
+    def _refresh_info(self) -> None:
+        rng, col = self.ranges(), self.column()
+        if rng is None:
+            text = NUMERIC_PENDING
+        elif not rng:
+            text = "Log ini tidak punya kolom numerik yang bisa dipakai filter rentang."
+        elif not col:
+            text = f"{fmt_int(len(rng))} kolom numerik tersedia. Pilih kolom."
+        elif col in rng:
+            lo, hi, _ = rng[col]
+            text = f"Rentang di log: {fmt_value(lo)} – {fmt_value(hi)}"
+        else:
+            text = f"Kolom '{col}' tidak numerik / tidak ada di log."
+        self.lbl_info.setText(text)
+
+    def _configure_spins(self, extra=()) -> None:
+        """Desimal & range spinbox dari kolom terpilih + nilai lain yang harus muat (batas filter)."""
+        rng = (self.ranges() or {}).get(self.column())
+        lo, hi, integral = rng if rng else (None, None, True)
+        dec = max([0 if integral else RANGE_DECIMALS_FLOAT] + [needed_decimals(v) for v in extra])
+        lim = spin_limit(lo, hi, *extra)
+        for sb in self.spins.values():
+            sb.blockSignals(True)
+            sb.setDecimals(dec)
+            sb.setRange(-lim, lim)
+            sb.blockSignals(False)
+
+    def _set_bounds(self, lo, hi) -> None:
+        was = self._loading
+        self._loading = True
+        rng = (self.ranges() or {}).get(self.column())
+        for key, v, fallback in (("min", lo, rng[0] if rng else 0.0), ("max", hi, rng[1] if rng else 0.0)):
+            self.spins[key].setValue(float(fallback if v is None else v))
+            self.chks[key].setChecked(v is None)
+            self.spins[key].setEnabled(v is not None)
+        self._loading = was
+
+    # ---- slot
+    def showEvent(self, event):  # noqa: N802 - Qt
+        super().showEvent(event)
+        if self.numeric is not None and self.ranges() is None:
+            self.numeric.request()
+        self._refresh_info()
+
+    def _on_ready(self) -> None:
+        f = self.build()
+        self.load(f)                 # isi ulang daftar kolom; filter tidak berubah
+
+    def _on_column(self, _idx: int) -> None:
+        if self._loading:
+            return
+        rng = (self.ranges() or {}).get(self.column())
+        self._configure_spins()
+        self._set_bounds(rng[0] if rng else None, rng[1] if rng else None)   # default = rentang log kolom
+        self._refresh_info()
+        self._emit()
+
+    def _load(self, f: AttributeRangeFilter) -> None:
+        self._fill_columns(f.column)
+        self.mode_buttons.get(f.mode, self.mode_buttons["keep_selected"]).setChecked(True)
+        self._configure_spins(extra=(f.min, f.max))
+        self._set_bounds(f.min, f.max)
+        self._refresh_info()
+
+    def _bound(self, key: str):
+        if self.chks[key].isChecked():
+            return None
+        v = self.spins[key].value()
+        return int(round(v)) if self.spins[key].decimals() == 0 else float(v)
+
+    def build(self) -> AttributeRangeFilter:
+        mode = next((m for m, b in self.mode_buttons.items() if b.isChecked()), "keep_selected")
+        return AttributeRangeFilter(mode=mode, column=self.column(), min=self._bound("min"), max=self._bound("max"))
+
+
 def default_filter(kind: str, profile=None):
     """Filter baru dari tombol Tambah ▾. Attribute/Follower/Case subset (N = 0) belum lengkap
     (⚠); Endpoints, Variation, Performance lengkap dan memberi catatan "tidak membuang case".
     Timeframe memakai rentang log bila info log sudah ada, selain itu batasnya belum diisi."""
     if kind == "attribute":
         return AttributeFilter(mode="keep_selected", column=ACT_COL)
+    if kind == "attribute_range":
+        return AttributeRangeFilter(mode="keep_selected", column="", min=None, max=None)
     if kind == "endpoints":
         return EndpointsFilter(mode="discard_cases", column=ACT_COL, start=None, end=None)
     if kind == "follower":
@@ -674,8 +851,11 @@ def default_filter(kind: str, profile=None):
 # ================================================================ dialog
 class FilterDialog(QDialog):
     def __init__(self, session, store: ValueCatalogStore, filters, error: str | None = None, parent=None,
-                 profiles: LogProfileStore | None = None):
+                 profiles: LogProfileStore | None = None, numeric: LogProfileStore | None = None):
         super().__init__(parent)
+        # kolom numerik + rentang untuk Attribute rentang; tanpa store dari pemanggil -> sinkron
+        self.numeric = numeric if numeric is not None else LogProfileStore(
+            session, self, synchronous=True, compute=numeric_column_ranges)
         # info log (rentang/min/maks/varian); tanpa store dari pemanggil -> dihitung sinkron
         self.profiles = profiles if profiles is not None else LogProfileStore(session, self, synchronous=True)
         self._autofill: set = set()      # id() filter Timeframe baru yang batasnya menunggu info log
@@ -739,13 +919,15 @@ class FilterDialog(QDialog):
         self.empty_page.setStyleSheet("color:#555;font-size:14px")
         self.editors.addWidget(self.empty_page)
         self.attr_editor = AttributeEditor(store, self.df)
+        self.range_editor = AttributeRangeEditor(self.numeric, self.df)
         self.endpoints_editor = EndpointsEditor(store, self.df)
         self.follower_editor = FollowerEditor(store, self.df)
         self.timeframe_editor = TimeframeEditor(self.profiles, self.df)
         self.variation_editor = VariationEditor(self.profiles, self.df)
         self.performance_editor = PerformanceEditor(self.profiles, self.df)
         self.case_subset_editor = CaseSubsetEditor(self.profiles, self.df)
-        self.editor_of = {"attribute": self.attr_editor, "endpoints": self.endpoints_editor,
+        self.editor_of = {"attribute": self.attr_editor, "attribute_range": self.range_editor,
+                          "endpoints": self.endpoints_editor,
                           "follower": self.follower_editor, "timeframe": self.timeframe_editor,
                           "variation": self.variation_editor, "performance": self.performance_editor,
                           "case_subset": self.case_subset_editor}
@@ -849,8 +1031,8 @@ class FilterDialog(QDialog):
     def _on_row(self, row: int) -> None:
         self._row = row
         if not 0 <= row < len(self.stack):
-            self.empty_page.setText("Belum ada filter. Klik Tambah ▾ untuk menambah Attribute, Endpoints, Follower, "
-                                    "Timeframe, Variation, Performance, atau Case subset."
+            self.empty_page.setText("Belum ada filter. Klik Tambah ▾ untuk menambah Attribute, Attribute rentang, "
+                                    "Endpoints, Follower, Timeframe, Variation, Performance, atau Case subset."
                                     if not self.stack else "Pilih filter di daftar kiri.")
             self.editors.setCurrentWidget(self.empty_page)
         else:

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QFileDialog, QLabel, QMainWindow, QMessageBox, QP
 
 import analyzer
 from analyzer.export import EMPTY_LOG_MESSAGE, EXPORT_KINDS, default_filename, export_kind
-from analyzer.filters import FilterError, load_stack, stack_to_json
+from analyzer.filters import FilterError, load_stack, numeric_column_ranges, stack_to_json
 from analyzer.formatting import fmt_bytes, fmt_int, fmt_seconds
 from analyzer.model_export import MODEL_FORMATS, ModelExportError, default_model_filename, export_model
 from analyzer.petri_render import RenderError
@@ -69,6 +69,8 @@ class MainWindow(QMainWindow):
         self.stats = StatsController(self.controller, self)
         self.value_store = ValueCatalogStore(self.controller.session, self)   # nilai untuk dialog Filter…
         self.profile_store = LogProfileStore(self.controller.session, self)   # info log untuk editor filter
+        self.numeric_store = LogProfileStore(self.controller.session, self,       # kolom numerik (Attribute rentang)
+                                             compute=numeric_column_ranges)
         # dihitung di background begitu log baru dimuat, supaya biasanya sudah siap saat dialog Filter… dibuka
         self.controller.log_loaded.connect(self.profile_store.request)
         self.map_ctl = MapController(self.controller, self)   # tab Map (bukan busy)
@@ -455,7 +457,7 @@ class MainWindow(QMainWindow):
         if c.busy or not c.session.has_log or (self.filter_dialog is not None and self.filter_dialog.isVisible()):
             return None
         dlg = FilterDialog(c.session, self.value_store, c.session.filters if filters is None else filters,
-                           error, self, profiles=self.profile_store)
+                           error, self, profiles=self.profile_store, numeric=self.numeric_store)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.apply_blocker = self._apply_block_reason
         dlg.accepted.connect(lambda d=dlg: self._on_filter_dialog_accepted(d))

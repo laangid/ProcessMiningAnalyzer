@@ -150,10 +150,11 @@ def test_default_range_floor_ceil_ms():
 
 
 # ================================================================ dialog: menu
-def test_add_menu_has_seven_types(app, session):
+def test_add_menu_has_eight_types(app, session):
     dlg = make_dialog(session)
     titles = [a.text() for a in dlg.btn_add.menu().actions()]
-    assert titles == ["Attribute", "Endpoints", "Follower", "Timeframe", "Variation", "Performance", "Case subset"]
+    assert titles == ["Attribute", "Attribute rentang", "Endpoints", "Follower", "Timeframe", "Variation",
+                      "Performance", "Case subset"]
 
 
 # ================================================================ Timeframe
