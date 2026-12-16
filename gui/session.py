@@ -43,6 +43,7 @@ from analyzer.formatting import fmt_seconds
 from analyzer.loader import LogValidationError, RawLog, read_xes_raw
 from analyzer.mapping import ColumnMapping, MappingError, normalize
 from analyzer.petri_render import render_dot, render_model
+from analyzer.run_history import RunHistory
 from analyzer.session import LogSession
 
 from . import worker
@@ -92,6 +93,7 @@ class SessionController(QObject):
     filters_applied = Signal(object)
     filters_failed = Signal(object, str)
     model_changed = Signal()
+    history_changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -106,6 +108,8 @@ class SessionController(QObject):
         self.model_message: str = MODEL_NONE    # status bila tidak ada model (atau catatan run)
         self.model_failed: bool = False         # model_message berisi kegagalan run
         self.model_serial: int = 0              # naik setiap model diganti/dikosongkan
+        self.history = RunHistory()             # arsip catatan run; tidak ikut dikosongkan
+        self.model_run_no: int | None = None    # nomor run model aktif di riwayat
         self.active_log_changed.connect(self._on_active_log_changed)
         # dibuat setelah koneksi di atas: model dikosongkan dulu, baru token evaluasi diperiksa
         self.evaluation = EvaluationController(self)
@@ -231,7 +235,22 @@ class SessionController(QObject):
         s = self.session
         return s.filter_status().active_cases if s.has_log else 0
 
-    def _set_model(self, model, message: str, png: bytes | None = None, failed: bool = False) -> None:
+    def set_run_evaluation(self, number: int | None, evaluation: dict) -> None:
+        if self.history.set_evaluation(number, evaluation):
+            self.history_changed.emit()
+
+    def remove_runs(self, numbers) -> None:
+        if not self.busy and self.history.remove(numbers):
+            self.history_changed.emit()
+
+    def clear_history(self) -> None:
+        if not self.busy and len(self.history):
+            self.history.clear()
+            self.history_changed.emit()
+
+    def _set_model(self, model, message: str, png: bytes | None = None, failed: bool = False,
+                   run_no: int | None = None) -> None:
+        self.model_run_no = run_no
         self.model, self.model_png, self.model_message, self.model_failed = model, png, message, failed
         self.model_serial += 1
         self.model_changed.emit()
@@ -269,7 +288,9 @@ class SessionController(QObject):
             note += (f", render {fmt_seconds(rec.render_s, 2)}." if result.render_error is None
                      else "; render gagal.")
             self._set_busy(False, note)
-            self._set_model(result, note, png)
+            run_no = self.history.add(rec)
+            self._set_model(result, note, png, run_no=run_no)
+            self.history_changed.emit()
 
         def error(m):
             self._set_busy(False, f"Discovery {alg.label} gagal.")

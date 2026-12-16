@@ -1,6 +1,6 @@
 """Jendela utama ProcessMiningAnalyzer: kerangka navigasi ala Disco.
 
-Tab bar:   Import · Map · Statistics · Cases · Discovery · Evaluation
+Tab bar:   Import · Map · Statistics · Cases · Discovery · Evaluation · Perbandingan
 Bar filter: selalu tampil di bawah tab bar (isi filter stack + ringkasan log aktif).
 Status bar: indikator sibuk + teks status + waktu berjalan.
 
@@ -27,6 +27,7 @@ from analyzer.formatting import fmt_bytes, fmt_int, fmt_seconds
 from analyzer.model_export import MODEL_FORMATS, ModelExportError, default_model_filename, export_model
 from analyzer.petri_render import RenderError
 from analyzer.process_map import default_map_filename, write_map_image
+from analyzer.run_history import write_csv
 from analyzer.stats import compute_log_stats
 from analyzer.xes_export import default_xes_filename, export_xes
 
@@ -34,6 +35,7 @@ from . import worker
 from .cases_view import CasesView
 from .discovery_view import DiscoveryView
 from .evaluation_controller import BUSY_KIND
+from .comparison_view import ComparisonView
 from .evaluation_view import EvaluationView
 from .filter_bar import FilterBar
 from .filter_dialog import FilterDialog
@@ -47,7 +49,7 @@ from .stats_view import StatsView
 from .value_picker import ValueCatalogStore
 
 APP_NAME = "ProcessMiningAnalyzer"
-TABS = ["Import", "Map", "Statistics", "Cases", "Discovery", "Evaluation"]
+TABS = ["Import", "Map", "Statistics", "Cases", "Discovery", "Evaluation", "Perbandingan"]
 MODEL_FILE_FILTERS = {"png": "PNG (*.png)", "svg": "SVG (*.svg)", "pnml": "PNML (*.pnml)",
                       "json": "Ringkasan run JSON (*.json)"}
 MODEL_MENU_ORDER = ("png", "svg", "pnml", "json")
@@ -135,6 +137,10 @@ class MainWindow(QMainWindow):
         if name == "Evaluation":
             self.evaluation_view = EvaluationView(self.controller)
             return self.evaluation_view
+        if name == "Perbandingan":
+            self.comparison_view = ComparisonView(self.controller)
+            self.comparison_view.export_requested.connect(self.export_comparison)
+            return self.comparison_view
         if name == "Map":
             self.map_view = MapView(self.map_ctl)
             self.map_view.export_requested.connect(self.export_map)
@@ -285,6 +291,43 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Ekspor gagal", m)
 
         c.run_job(f"Ekspor {label.lower()} ke {path} ...", job, done, error)
+
+    # ================================================================ ekspor perbandingan
+    def export_comparison(self):
+        """CSV riwayat run (format mesin, lihat analyzer/run_history.py)."""
+        c = self.controller
+        title = "Ekspor perbandingan"
+        entries = c.history.entries
+        if not entries or c.busy:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, title, os.path.join(self._start_dir(), "perbandingan_run.csv"),
+                                              "CSV (*.csv)")
+        if not path:
+            return
+        self._remember_dir(path)
+
+        def job(progress):
+            try:
+                return True, write_csv(entries, path)
+            except OSError as exc:
+                return False, (f"File tidak bisa ditulis: {exc}\n\nPastikan file tidak sedang dibuka di "
+                               "aplikasi lain (mis. Excel) dan folder bisa ditulisi.")
+
+        def done(payload):
+            ok, value = payload
+            if not ok:
+                self.statusBar().showMessage("Ekspor gagal.")
+                QMessageBox.warning(self, "Ekspor gagal", value)
+                return
+            msg = f"Ekspor perbandingan selesai: {fmt_int(value)} run → {path}"
+            self.statusBar().showMessage(msg)
+            QMessageBox.information(self, title, msg)
+
+        def error(m):
+            self.statusBar().showMessage("Ekspor gagal.")
+            QMessageBox.warning(self, "Ekspor gagal", m)
+
+        c.run_job(f"Ekspor perbandingan ke {path} ...", job, done, error)
 
     # ================================================================ ekspor XES
     def export_xes(self):

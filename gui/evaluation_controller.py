@@ -78,6 +78,7 @@ class EvaluationController(QObject):
         c = self.controller
         df, model, specs = c.session.active, c.model, tuple(self.metrics)
         net, im, fm = model.net, model.im, model.fm
+        run_no = c.model_run_no
         self._run_id += 1
         run_id, token, stop = self._run_id, self._current_token(), threading.Event()
         self._token, self._stop, self.timeout_s = token, stop, timeout_s
@@ -100,6 +101,7 @@ class EvaluationController(QObject):
             else:
                 self.result, self.rows = result, dict(result.metrics)
                 c._set_busy(False, summary_text(result) + ".")
+                c.set_run_evaluation(run_no, result.to_dict())
             self.changed.emit()
 
         def error(m):
