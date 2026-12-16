@@ -630,3 +630,45 @@ Subset 500 (Case subset N = 500, skrip scratch dengan modul yang sama): 500 case
 - Tampilan tab Perbandingan belum dicek dengan mata (render offscreen tanpa font).
 
 **Langkah berikutnya:** F-2 (filter Attribute rentang, tab Event log, versi `2.1.0`, README).
+
+## Sesi F-2 — 16 Des 2026
+**Scope:** UAS: G3 filter **Attribute rentang**, G4 tab **Event log**, versi `2.1.0`, README.
+
+**Perubahan:**
+- `analyzer/filters.py`: `AttributeRangeFilter` (`attribute_range`; keep selected [level event] / mandatory / forbidden [level case]; `min`/`max` angka atau `null`, inklusif). Konversi lewat `pd.factorize` + `pd.to_numeric(errors="coerce")` atas nilai unik (string angka ikut); boolean/datetime/inf = tidak numerik; kosong = di luar rentang. `numeric_column_ranges(df)` → kolom yang memenuhi syarat + min/max (cek cepat 200 nilai pertama untuk kolom teks). Tanpa PM4Py (tidak ada filter rentang yang menerima string angka); pembanding di test = oracle loop.
+- `gui/filter_dialog.py`: `AttributeRangeEditor` (Kolom dengan placeholder "(pilih kolom)", Mode + level, Minimum/Maksimum + centang **Tanpa batas**, "Rentang di log: a – b"). Desimal spinbox: kolom bulat → 0, lainnya 4, ditambah desimal batas yang dimuat; range spinbox ±max(1e12, 10 × |nilai|), jadi 99.999 atau 123.456.789 tidak terpotong. Memilih kolom mengisi batas dengan rentang log kolom itu.
+- `gui/log_profile_store.py`: parameter `compute` (di luar rencana, minimal): instans kedua di `MainWindow` menghitung `numeric_column_ranges` di background, cache per log ternormalisasi.
+- `gui/event_log_view.py` (baru) + `main_window.py`: tab **Event log** setelah Cases. **Beda dari CLAUDE.md §6 (yang menyebut `FrameTableModel`)**: model khusus `EventLogModel`, karena `FrameTableModel` mengubah setiap sel jadi array object dan mengurutkan di main thread (berat di BPIC17). Model baru menyimpan array NumPy asli, format sel lazy (helper `_cell_text` yang sama dengan Cases), sort = permutasi di background (kolom teks lewat kode `factorize(sort=True)`, hasilnya identik dengan `sort_values` mergesort; diuji). Lazy, cache per revision, tabel lama dilepas saat log aktif berubah, hasil revision lama dibuang. Tidak memakai `busy`; job ikut ditunggu saat aplikasi ditutup.
+- `scripts/measure_gui.py --eventlog` (memori lewat `K32GetProcessMemoryInfo`). `analyzer.__version__ = "2.1.0"`. README: bagian "Fitur tambahan UAS (2.1.0)", tab, tabel filter, 3.5a Event log, 3.8 Perbandingan, struktur folder (README belum memuat tambahan F-1, jadi sekalian dilengkapi).
+
+**Hasil test:** `python -m pytest -q` → **849 passed** (790 lama + 59 baru: 35 logika rentang, 13 editor, 11 Event log); `test_recipes.py` lolos.
+
+**Hasil di data asli:**
+- BPIC12 (`inspect_log --filters`, JSON scratch): kolom numerik `case:AMOUNT_REQ` (0 – 99.999) dan `org:resource` (112 – 11.339). Mandatory [10.000; 20.000] → **4.370 case / 97.740 event**, sama dengan oracle pandas. Case tepat di batas: 1.399 (= 10.000) dan 621 (= 20.000), **semuanya lolos**. Batas satu sisi ≥ 10.000 → 6.847 / 160.987; ≤ 20.000 → 10.610 / 198.953; forbidden → 8.717 / 164.460. Filter nilai persis `10000` (int) → 0 case (tetap).
+- Sepsis: kolom numerik `Age`, `Leucocytes`, `CRP`, `LacticAcid`. `Age` [70; 90]: keep selected 678 case / 678 event, mandatory 678 / 10.243, forbidden 372 / 4.971. `CRP` ≥ 100: keep 589 / 1.507, mandatory 589 / 10.566 (catatan: 12.091 event kosong, 103 case tanpa nilai).
+- Event log (`measure_gui --eventlog`, offscreen): BPIC12 262.200 baris tampil 0,16 s, sort 0,07–0,43 s. **BPIC17** 1.202.267 × 20 kolom tampil **0,62 s** (bangun 0,38 s), memori **+47 MB**; sort Case ID 0,27/0,63 s, Timestamp 0,16 s, Activity 1,7 s, OfferID 0,4 s; jeda event loop maks 0,68 s (tidak pernah > 1 s); scroll bawah + atas 62 ms. **Tanpa batas baris.** `numeric_column_ranges` BPIC17 0,30 s; filter rentang 0,3–0,5 s. Cache parse di scratch sudah dihapus.
+
+**Checklist uji manual GUI:**
+1. Lakukan: buka `data\BPI_Challenge_2012.xes.gz` → **Gunakan mapping** → **Filter…** → **Tambah ▾** → **Attribute rentang**. Cek: item `⚠ 1. Attribute rentang keep selected · (kolom belum dipilih) ∈ [tanpa batas; tanpa batas] [level event]`, **Apply** nonaktif, Kolom berisi "(pilih kolom)", `org:resource`, `case:AMOUNT_REQ`.
+2. Lakukan: Kolom `case:AMOUNT_REQ`. Cek: "Rentang di log: 0 – 99.999", Minimum 0, Maksimum 99.999 (tanpa desimal, tidak terpotong).
+3. Lakukan: Mode **Mandatory [level case]**, Minimum 10000, Maksimum 20000 → **Apply**. Cek bar filter: `Attribute rentang mandatory · case:AMOUNT_REQ ∈ [10.000; 20.000] [level case]`, **4.370 dari 13.087 case (33,39%) · 97.740 event**.
+4. Lakukan: **Filter…** → centang **Tanpa batas** di Maksimum → **Apply**. Cek: `∈ [10.000; tanpa batas]`, 6.847 case · 160.987 event.
+5. Lakukan: **Filter…** → hapus centang, Minimum 20000, Maksimum 10000. Cek: item bertanda ⚠, "Minimum lebih besar dari maksimum.", **Apply** nonaktif. **Batal** → bar filter tetap seperti langkah 4.
+6. Lakukan: **File → Filter stack → Simpan...** lalu **Reset semua** + **Apply**, lalu **Muat...** file tadi. Cek: dialog terbuka dengan filter yang sama (belum diterapkan); **Apply** → angka langkah 4.
+7. Lakukan: buka `data\sepsis_cases.xes.gz` → **Filter…** → Attribute rentang, Kolom `Age` (rentang 20 – 90), Minimum 70, Maksimum 90, **Keep selected** → **Apply**. Cek: 678 case · 678 event; catatan "14.164 event bernilai kosong pada Age (dianggap di luar rentang)." di dialog. Ganti ke **Mandatory** → **Apply**. Cek: 678 case · 10.243 event.
+8. Lakukan: Sepsis, `CRP` Minimum 100, Maksimum **Tanpa batas**, Mandatory. Cek: 589 case · 10.566 event; catatan menyebut 103 case tanpa nilai.
+9. Lakukan: buka tab **Event log** (Sepsis tanpa filter). Cek: "Menyiapkan tabel…" sebentar, lalu "Event log · 15.214 event · 1.050 case", kolom `#`, Case ID, Activity, Timestamp (UTC), Resource (bila dipetakan), lalu atribut lain; catatan "Timestamp ditampilkan dalam UTC".
+10. Lakukan: terapkan filter langkah 7 (keep selected), kembali ke **Event log**. Cek: 678 event · 678 case. Ganti filter dengan **Case subset** N = 10 → **Apply**. Cek: 10 case.
+11. Lakukan: klik judul **Activity**, lalu klik lagi; klik **Timestamp (UTC)**; klik **#**. Cek: urutan berubah (naik/turun), kolom `#` mengembalikan urutan log aktif; GUI tidak membeku.
+12. Lakukan: Attribute mandatory `concept:name` dengan nilai yang tidak ada di log (mis. hanya "(kosong)") → **Apply** → tab **Event log**. Cek: pesan "Log aktif berisi 0 case…", "0 event · 0 case".
+13. Lakukan: **Ekspor CSV log aktif…** di tab Event log. Cek: file CSV sama dengan **File → Ekspor → Log aktif (CSV)...**.
+14. Lakukan: BPIC12 penuh → tab **Event log** → sort beberapa kolom. Cek: tampil < 1 detik, sort < 1 detik.
+15. Regresi: `python -m pytest -q tests\test_recipes.py` lolos; alur F-1 (checklist F-1 langkah 3, tab **Perbandingan**) tetap; **Help → About** menampilkan 2.1.0.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Event log memakai model khusus, bukan `FrameTableModel` seperti tertulis di CLAUDE.md §6 (alasan dan angka di atas). Perlu diselaraskan di CLAUDE.md oleh pemilik repo bila disetujui.
+- `org:resource` BPIC12 ikut terdaftar sebagai kolom numerik (konsisten dengan aturan general, sesuai arahan).
+- Sort kolom teks di BPIC17 masih menahan GIL sampai ±0,7 s (Activity); tidak ada jeda > 1 s.
+- Tampilan editor dan tab baru belum dicek dengan mata (render offscreen).
+
+**Langkah berikutnya:** uji manual di atas, lalu tag `uas-final` lewat instruksi terpisah.

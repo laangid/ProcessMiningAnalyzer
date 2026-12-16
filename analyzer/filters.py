@@ -1257,7 +1257,7 @@ class AttributeRangeFilter(LogFilter):
     max: float | int | None = None
 
     def describe(self) -> str:
-        return (f"Attribute rentang {self.mode_label} · {self.column} ∈ "
+        return (f"Attribute rentang {self.mode_label} · {self.column or '(kolom belum dipilih)'} ∈ "
                 f"[{number_text(self.min)}; {number_text(self.max)}]")
 
     def problems(self, df):

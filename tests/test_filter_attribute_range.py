@@ -227,3 +227,5 @@ def test_describe_label():
             == "Attribute rentang mandatory · case:amt ∈ [10.000; 20.000] [level case]")
     assert (F("keep_selected", "score", 1.5, None).label()
             == "Attribute rentang keep selected · score ∈ [1,5; tanpa batas] [level event]")
+    assert F("keep_selected", "").describe() == ("Attribute rentang keep selected · (kolom belum dipilih) ∈ "
+                                                 "[tanpa batas; tanpa batas]")

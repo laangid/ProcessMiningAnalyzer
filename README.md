@@ -2,7 +2,7 @@
 
 Aplikasi desktop **process mining general-purpose** (Python + PM4Py + PySide6) yang meniru pola kerja
 **Fluxicon Disco**: **Import → Filter → Map / Statistics / Cases**, ditambah **Discovery** (Petri net) dan
-**Evaluation** (soundness + metrik kualitas model). Versi **2.0.0**.
+**Evaluation** (soundness + metrik kualitas model). Versi **2.1.0**.
 
 Dibuat untuk tugas kelompok mata kuliah Penambangan Data (UNDIP), berdasarkan buku *Fundamentals of
 Business Process Management* (Dumas dkk.), Bab 11:
@@ -11,9 +11,21 @@ Business Process Management* (Dumas dkk.), Bab 11:
   Di versi ini soal-soal tersebut dijawab dengan **filter generik** (bagian 5), bukan menu per soal.
 - **Tahap 2**: **Sepsis Cases Event Log**, Exercise 11.10: process discovery dengan **Alpha Miner** dan
   **Inductive Miner**, lalu evaluasi model (soundness, fitness, precision, generalization, simplicity).
+- **UAS (2.1.0)**: tambahan general-purpose untuk demo dengan **BPI Challenge 2012** (lihat
+  "Fitur tambahan UAS (2.1.0)" di bawah).
 
 Aplikasi tidak memuat nilai hasil, nama file, atau nama aktivitas yang ditanam di kode. Semua angka
 dihitung dari log yang dibuka lewat GUI.
+
+### Fitur tambahan UAS (2.1.0)
+
+- **Heuristics Miner**: algoritma discovery ketiga (`pm4py.discover_petri_net_heuristics`, parameter
+  default PM4Py), dievaluasi dengan lima fungsi yang sama.
+- **Riwayat run & tab Perbandingan**: setiap discovery yang berhasil dicatat (struktur model + hasil
+  evaluasi) dan dibandingkan berdampingan; ekspor CSV. Riwayat hanya di memori.
+- **Filter Attribute rentang**: syarat nilai numerik dalam [min, max] untuk kolom apa pun yang berisi
+  angka, termasuk atribut yang tersimpan sebagai teks angka di XES.
+- **Tab Event log**: seluruh event log aktif dalam satu tabel yang bisa diurutkan, dengan ekspor CSV.
 
 ---
 
@@ -63,9 +75,9 @@ File `.xes.gz` dibuka langsung tanpa di-extract. Lokasi `data/` hanya saran: fil
 
 ## 3. Panduan per tab
 
-Tab utama: **Import · Map · Statistics · Cases · Discovery · Evaluation**. Di bawah tab selalu ada
-**bar filter**: isi filter stack dan "X dari Y case (Z%) · N event". Semua tab membaca **log aktif**
-(log setelah filter stack). Angka di layar memakai format Indonesia (`1.050`, `2,86%`, `21,90 hari`).
+Tab utama: **Import · Map · Statistics · Cases · Event log · Discovery · Evaluation · Perbandingan**.
+Di bawah tab selalu ada **bar filter**: isi filter stack dan "X dari Y case (Z%) · N event". Semua tab
+membaca **log aktif** (log setelah filter stack). Angka di layar memakai format Indonesia (`1.050`, `2,86%`, `21,90 hari`).
 
 ### 3.1 Import & mapping
 
@@ -91,6 +103,8 @@ Dialog bekerja di salinan stack: **Batal** membuang perubahan. **Apply** berjala
 |---|---|---|
 | Attribute | keep selected | **[level event]** (memangkas trace) |
 | Attribute | mandatory / forbidden | [level case] |
+| Attribute rentang | keep selected (nilai numerik dalam [min, max]) | **[level event]** |
+| Attribute rentang | mandatory / forbidden | [level case] |
 | Endpoints | discard cases (nilai event pertama/terakhir, kolom apa pun kecuali timestamp) | [level case] |
 | Follower | eventually / directly / never eventually / never directly; syarat atribut **sama**/**beda** opsional | [level case] |
 | Timeframe | contained / intersecting / started / completed (UTC, inklusif) | [level case] |
@@ -101,6 +115,10 @@ Dialog bekerja di salinan stack: **Batal** membuang perubahan. **Apply** berjala
 - Setiap filter dihitung atas output filter di atasnya. Daftar nilai dan rentang default di editor diambil
   dari log **sebelum filter apa pun**, seperti Disco.
 - Nilai dicocokkan **persis** (case-sensitive; `"20"` ≠ `20`). Nilai kosong bisa dipilih sebagai "(kosong)".
+- **Attribute rentang** hanya menawarkan kolom yang semua nilai tidak-kosongnya berupa angka (kolom teks
+  berisi angka dikonversi, mis. `"15000"` → 15000). Batas inklusif; salah satu batas boleh **Tanpa batas**.
+  Nilai kosong dianggap di luar rentang dan jumlahnya ditampilkan sebagai catatan. Editor menampilkan
+  "Rentang di log: min – max".
 - Hasil 0 case diizinkan: bar menampilkan "0 dari Y case (0,00%)", view menampilkan pesan, tombol
   discovery dan evaluasi nonaktif.
 - **File → Filter stack → Simpan...** menyimpan stack aktif ke file `.json` pilihan user.
@@ -150,11 +168,19 @@ Daftar varian (**Complete log** + varian, urut jumlah case) → daftar case (cas
 end, durasi; bisa dicari) → klik case → atribut case dan tabel event. Tombol **Ekspor CSV ▾**: daftar
 case, daftar varian, log aktif.
 
+### 3.5a Event log
+
+Seluruh event log aktif dalam satu tabel: **#** (nomor urut di log aktif), Case ID, Activity, Timestamp
+(UTC), Resource (bila dipetakan), lalu atribut lain. Klik judul kolom untuk mengurutkan (diurutkan di
+background; klik **#** untuk kembali ke urutan log aktif). Tabel disiapkan saat tab dibuka dan disiapkan
+ulang setelah filter berubah. Tombol **Ekspor CSV log aktif…** menulis seluruh log aktif.
+
 ### 3.6 Discovery
 
 | Tombol | Fungsi PM4Py | Parameter |
 |---|---|---|
 | **Jalankan Alpha Miner** | `pm4py.discover_petri_net_alpha` | default |
+| **Jalankan Heuristics Miner** | `pm4py.discover_petri_net_heuristics` | default PM4Py |
 | **Jalankan Inductive Miner** | `pm4py.discover_petri_net_inductive` | `noise_threshold = 0.0` |
 
 - Input = kolom case, activity, timestamp dari log aktif (event terurut timestamp, stable sort). Model
@@ -194,6 +220,13 @@ diagnostik soundness. Kanan: gambar model aktif.
   tampil N/A. Aplikasi tidak menulis "Sound" yang tidak berasal dari PM4Py, walaupun secara teori net IM
   sound. Pada log sintetis, IM menghasilkan **Sound**.
 - Hasil evaluasi dihapus saat discovery baru dijalankan atau log aktif berubah.
+
+### 3.8 Perbandingan
+
+Setiap discovery yang berhasil menambah satu kolom "#n Algoritma" (baris = parameter: algoritma, log,
+filter stack, case/event, struktur model, lalu lima metrik setelah evaluasi). Peringatan muncul bila
+run memakai log/filter berbeda. **Hapus run terpilih**, **Kosongkan riwayat**, **Ekspor CSV…**. Riwayat
+hanya di memori (hilang saat aplikasi ditutup) dan bukan model aktif.
 
 ## 4. Menjawab soal Tahap 1 dengan filter
 
@@ -281,17 +314,18 @@ ProcessMiningAnalyzer/
 │   ├── loader.py              # parse XES via PM4Py (RawLog) + nama kolom standar
 │   ├── mapping.py             # mapping kolom + normalisasi (log ternormalisasi)
 │   ├── session.py             # LogSession: log, mapping, filter stack, log aktif, revision
-│   ├── filters.py             # 7 tipe filter, filter stack, JSON filter_stack v1
+│   ├── filters.py             # 8 tipe filter, filter stack, JSON filter_stack v1
 │   ├── stats.py               # statistik Global/Activity/Resource/Attribute, varian, case
 │   ├── core.py                # durasi case (hari)
 │   ├── formatting.py          # format angka/waktu gaya Indonesia
 │   ├── export.py              # ekspor CSV
 │   ├── xes_export.py          # ekspor XES log aktif (deterministik)
 │   ├── process_map.py         # Process Map: angka DFG dari PM4Py, slider, DOT
-│   ├── discovery.py           # Alpha/Inductive Miner, pm4py_input, catatan run, tanda tangan struktur
+│   ├── discovery.py           # Alpha/Heuristics/Inductive Miner, pm4py_input, catatan run, tanda tangan struktur
 │   ├── petri_render.py        # Petri net → DOT → SVG/PNG lewat Graphviz
 │   ├── model_export.py        # ekspor model (SVG, PNG, PNML, ringkasan run JSON)
-│   └── evaluation.py          # soundness + 4 metrik di proses anak, batas waktu, hentikan
+│   ├── evaluation.py          # soundness + 4 metrik di proses anak, batas waktu, hentikan
+│   └── run_history.py         # riwayat run, tabel perbandingan, ekspor CSV
 ├── gui/                       # PySide6
 │   ├── main_window.py         # jendela utama, menu, tab
 │   ├── session.py             # SessionController: impor, mapping, Apply, job background
@@ -300,15 +334,17 @@ ProcessMiningAnalyzer/
 │   ├── filter_bar.py          # bar filter
 │   ├── filter_dialog.py       # dialog Filter…
 │   ├── value_picker.py        # pemilih nilai (centang + Cari…)
-│   ├── log_profile_store.py   # info log untuk editor filter (background + cache)
+│   ├── log_profile_store.py   # info log & kolom numerik untuk editor filter (background + cache)
 │   ├── map_controller.py      # hitung/render Process Map di background, cache
 │   ├── map_view.py            # tab Map
 │   ├── stats_controller.py    # statistik di background (Statistics & Cases)
 │   ├── stats_view.py          # tab Statistics
 │   ├── cases_view.py          # tab Cases
+│   ├── event_log_view.py      # tab Event log
 │   ├── discovery_view.py      # tab Discovery
 │   ├── evaluation_controller.py # job evaluasi (memantau proses anak)
 │   ├── evaluation_view.py     # tab Evaluation
+│   ├── comparison_view.py     # tab Perbandingan
 │   ├── graph_viewer.py        # viewer SVG (zoom, pan, Fit, 100%)
 │   ├── table_model.py         # model tabel Qt untuk DataFrame
 │   └── placeholder.py         # halaman/pesan pengganti
