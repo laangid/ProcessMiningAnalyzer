@@ -671,4 +671,6 @@ Subset 500 (Case subset N = 500, skrip scratch dengan modul yang sama): 500 case
 - Sort kolom teks di BPIC17 masih menahan GIL sampai ±0,7 s (Activity); tidak ada jeda > 1 s.
 - Tampilan editor dan tab baru belum dicek dengan mata (render offscreen).
 
-**Langkah berikutnya:** uji manual di atas, lalu tag `uas-final` lewat instruksi terpisah.
+**Uji manual:** checklist F-2 lolos semua (pemilik repo, 16 Des 2026). CLAUDE.md §6 Event log diselaraskan (model tabel khusus).
+
+**Langkah berikutnya:** tag `uas-final` (versi 2.1.0); setelahnya kode beku (CLAUDE.md §5.9).
