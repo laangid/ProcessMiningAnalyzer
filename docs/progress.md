@@ -584,3 +584,49 @@ Subset 500 (Case subset N = 500, skrip scratch dengan modul yang sama): 500 case
 - Bukti subset 500 dan sintetis tidak berupa JSON GUI (lihat di atas); bila dibutuhkan untuk laporan, bisa diekspor dari GUI kapan saja (perubahan dokumen saja, boleh setelah freeze).
 
 **Langkah berikutnya:** tag `tahap2-final` dibuat di akhir sesi ini; setelahnya freeze kode (CLAUDE.md §5.9).
+
+## Sesi F-1 — 16 Des 2026
+**Scope:** UAS: G1 Heuristics Miner (algoritma ketiga), G2 Riwayat run + tab Perbandingan.
+
+**Perubahan:**
+- `analyzer/discovery.py`: `heuristics` → `pm4py.discover_petri_net_heuristics` tanpa parameter; urutan Alpha · Heuristics · Inductive. Teks parameter menampilkan nilai default PM4Py yang dibaca dari `inspect.signature` (gagal dibaca → `default`). Ringkasan run JSON menambah `run.pm4py_defaults` (hanya Heuristics).
+- `gui/discovery_view.py`: teks parameter pindah ke bawah tombol (kolom kiri tidak sempit).
+- `analyzer/run_history.py` (baru): riwayat run di memori, tabel perbandingan, ekspor CSV (`utf-8-sig`, nilai mentah).
+- `gui/comparison_view.py` (baru) + `session.py`, `evaluation_controller.py`, `main_window.py`: tab **Perbandingan**; evaluasi dicocokkan lewat nomor run; hasil yang dibuang tidak masuk riwayat. Perilaku model/evaluasi aktif tidak berubah.
+- `inspect_log --discover heuristics`, `measure_gui --alg heuristics`. Satu test lama yang memakai "heuristics" sebagai nama algoritma tak dikenal diganti contohnya.
+
+**Hasil test:** `python -m pytest -q` → **790 passed** (764 lama + 26 baru), `test_recipes.py` lolos.
+
+**Hasil di data asli (`inspect_log.py`):**
+- Log A (13.087 case, 60.849 event), Heuristics: 12 place, 18 transition (10 + 8 silent), 39 arc, `source0: 1` → `sink0: 1`, Not Sound, sama dengan audit F-0. Tanda tangan identik di dua proses terpisah.
+- Sepsis: Alpha 6/16/34 dan IM 39/50/116; metrik sama dengan `docs/eksperimen/hasil_metrik.md` (soundness IM N/A, diuji dengan batas 40 s).
+
+**Checklist uji manual GUI:**
+1. Lakukan: **File → Buka file XES...** → `%TEMP%\f0\BPIC2012_A.xes` → **Gunakan mapping**. Buka tab **Perbandingan**. Cek: "Belum ada run. Jalankan discovery di tab Discovery."; ketiga tombol bawah nonaktif.
+2. Lakukan: tab **Discovery**. Cek: tiga tombol urut **Jalankan Alpha Miner**, **Jalankan Heuristics Miner**, **Jalankan Inductive Miner**; teks Heuristics `default (dependency_threshold = 0.5, and_threshold = 0.65, loop_two_threshold = 0.5)` terbaca utuh.
+3. Lakukan: jalankan tiap algoritma, lalu setiap kali tab **Evaluation** → **Evaluasi model** sampai selesai. Buka tab **Perbandingan**. Cek: tiga kolom "#1 Alpha Miner", "#2 Heuristics Miner", "#3 Inductive Miner", tanpa peringatan:
+
+| Baris | Alpha | Heuristics | Inductive |
+|---|---|---|---|
+| Place / Arc | 12 / 41 | 12 / 39 | 13 / 36 |
+| Transition berlabel / silent | 10 / 0 | 10 / 8 | 10 / 6 |
+| Soundness | Not Sound | Not Sound | Sound |
+| Fitness | 0,7033 | 0,8896 | 1,0000 |
+| Precision | 1,0000 | 1,0000 | 0,6346 |
+| Generalization | 0,9849 | 0,8880 | 0,9763 |
+| Simplicity | 0,3667 | 0,6250 | 0,6744 |
+
+4. Lakukan: **Jalankan Heuristics Miner** dua kali berturut-turut. Cek: dua kolom Heuristics baru dengan Place, Transition, Arc, dan marking identik (bukti determinisme); kolom barunya "belum dievaluasi".
+5. Lakukan: **Filter…** → tambah **Case subset** 500 → **Apply**. Cek: tab Discovery "Model dihapus…", kolom Perbandingan tetap ada. Lakukan: jalankan Alpha. Cek: kolom baru 500 case dan peringatan "Run memakai log/filter berbeda — bandingkan dengan hati-hati."
+6. Lakukan: klik judul kolom run filter tadi → **Hapus run terpilih**. Cek: kolom hilang, peringatan hilang.
+7. Lakukan: **Ekspor CSV…**, buka di Excel. Cek: baris = parameter, kolom = `run_n`; metrik bertitik desimal (Excel locale Indonesia: pakai Data → From Text/CSV, pemisah koma).
+8. Lakukan: selama evaluasi berjalan, buka tab **Perbandingan**. Cek: tab bisa dibuka, tiga tombol nonaktif.
+9. Lakukan: **Kosongkan riwayat** → **No**, lalu ulangi → **Yes**. Cek: No tidak menghapus; Yes menampilkan pesan kosong dan model aktif tetap ada.
+10. Regresi Sepsis: buka `data\sepsis_cases.xes.gz`, jalankan Alpha dan Inductive + evaluasi. Cek: Alpha 6 place / 16 transition / 34 arc, Not Sound, 0,2659 / 0,4426 / 0,9132 / 0,4783; IM 39 / 50 / 116, soundness N/A (batas 120 detik), 1,0000 / 0,2576 / 0,9025 / 0,6224.
+
+**Kendala / keputusan yang perlu didiskusikan:**
+- Riwayat hanya di memori (hilang saat app ditutup); ekspor CSV sebelum menutup bila perlu.
+- `%TEMP%\f0\BPIC2012_A.xes` berada di folder sementara Windows; salin ke tempat aman sebelum rekam video.
+- Tampilan tab Perbandingan belum dicek dengan mata (render offscreen tanpa font).
+
+**Langkah berikutnya:** F-2 (filter Attribute rentang, tab Event log, versi `2.1.0`, README).
